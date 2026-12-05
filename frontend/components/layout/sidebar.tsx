@@ -19,7 +19,7 @@ interface SidebarProps {
 
 const menuItems = [
   { label: "Painel", href: "/", icon: LayoutDashboard },
-  { label: "Cadastrar Paciente", href: "/paciente/cadastrar", icon: UserPlus },
+  { label: "Paciente", href: "/paciente", icon: UserPlus },
   { label: "Fila de Espera", href: "/filaEspera", icon: ClipboardList },
   { label: "Reserva de Sala", href: "/reservas", icon: CalendarDays },
   { label: "Atendimento", href: "/atendimento", icon: Stethoscope },

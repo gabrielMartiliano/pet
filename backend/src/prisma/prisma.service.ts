@@ -1,22 +1,34 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
-import { PrismaPg } from '@prisma/adapter-pg';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit {
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
+  private readonly pool: Pool;
+
   constructor() {
-    // 1. Cria um pool de conexões usando o pacote nativo do Postgres
-    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-    
-    // 2. Cria o adaptador oficial do Prisma
-    const adapter = new PrismaPg(pool);
-    
-    // 3. Passa o adaptador para o construtor do PrismaClient
-    super({ adapter });
+    const connectionString = process.env.DATABASE_URL;
+
+    if (!connectionString) {
+      throw new Error('A variável DATABASE_URL não foi definida.');
+    }
+
+    const pool = new Pool({ connectionString });
+    super({ adapter: new PrismaPg(pool) });
+    this.pool = pool;
   }
 
-  async onModuleInit() {
+  async onModuleInit(): Promise<void> {
     await this.$connect();
   }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.$disconnect();
+    await this.pool.end();
+  }
 }
+''
