@@ -4,7 +4,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import{ PacientesModule } from './pacientes/pacientes.module';
-
+import{FilaEsperaModule} from './fila-espera/fila-espera.module';
 @Module({
   imports: [
     ThrottlerModule.forRoot([{
@@ -13,7 +13,7 @@ import{ PacientesModule } from './pacientes/pacientes.module';
     }]),
     
     
-    AuthModule, PrismaModule  , PacientesModule],
+    AuthModule, PrismaModule  , PacientesModule, FilaEsperaModule],
   controllers: [],
   providers: [
        {

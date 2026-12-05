@@ -15,49 +15,123 @@ model User {
   lockedUntil   DateTime?
 }
 
-
-
 model Patient {
-  id                    String   @id @default(uuid()) @db.Uuid
-  nomeCompleto          String
-  nomeSocial            String?
-  cpf                   String   @unique
-  rg                    String?
-  dataNascimento        DateTime
-  genero                String?
-  telefoneCelular       String?
-  email                 String?
-  perfilSocial          String?
-  racaEtnia             String?
-  estadoCivil           String?
-  escolaridade          String?
-  numeroFilhos          Int?
-  nomeResponsavel       String?
-  telefoneResponsavel   String?
-  contatoRedeApoio      String?
-  envioDocumentos       String?
+  id                  String   @id @default(uuid()) @db.Uuid
+  nomeCompleto        String
+  nomeSocial          String?
+  cpf                 String   @unique
+  rg                  String?
+  dataNascimento      DateTime
+  genero              String?
+  telefoneCelular     String?
+  email               String?
+  perfilSocial        String?
+  racaEtnia           String?
+  estadoCivil         String?
+  escolaridade        String?
+  numeroFilhos        Int?
+  nomeResponsavel     String?
+  telefoneResponsavel String?
+  contatoRedeApoio    String?
+  envioDocumentos     String?
 
-  cep                   String?
-  logradouro            String?
-  numero                String?
-  complemento           String?
-  bairro                String?
-  cidade                String?
-  estado                String?
+  cep         String?
+  logradouro  String?
+  numero      String?
+  complemento String?
+  bairro      String?
+  cidade      String?
+  estado      String?
 
-  demanda               String?
-  descricaoQueixa       String?
-  tipoAtendimento       String?
+  demanda                 String?
+  descricaoQueixa         String?
+  tipoAtendimento         String?
   necessidadesEspecificas String?
-  dataAdmissao          DateTime?
-  disponibilidadeHorario String?
-  status                String   @default("AGUARDANDO_TRIAGEM")
+  dataAdmissao            DateTime?
+  disponibilidadeHorario  String?
+  status                  String    @default("AGUARDANDO_TRIAGEM")
 
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  filaEsperas FilaEspera[]
 
   @@index([nomeCompleto])
   @@index([status])
   @@index([telefoneCelular])
   @@map("pacientes")
+}
+
+enum SituacaoFila {
+  AGUARDANDO_TRIAGEM
+  TRIAGEM_REALIZADA
+  AGUARDANDO_VAGA
+  EM_ATENDIMENTO
+  ENCAMINHADO_OUTRO_SERVICO
+  DESISTIU
+  FINALIZADO
+  CANCELADO
+}
+
+enum ResultadoContato {
+  ATENDEU
+  NAO_ATENDEU
+  RETORNAR_DEPOIS
+  DESISTIU
+  NUMERO_INVALIDO
+  OUTRO
+}
+
+model FilaEspera {
+  id            String              @id @default(uuid()) @db.Uuid
+  pacienteId    String              @db.Uuid
+  dataEntrada   DateTime            @default(now())
+  situacao      SituacaoFila        @default(AGUARDANDO_TRIAGEM)
+  passouTriagem Boolean             @default(false)
+  observacao    String?
+  dataSaida     DateTime?
+  motivoSaida   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  paciente      Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  tentativas    TentativaContato[]
+  historico     HistoricoSituacao[]
+  responsavelNome       String?
+  proximoContatoEm      DateTime?
+  triagemEm             DateTime?
+  triagemResponsavel    String?
+  triagemObservacao     String?
+
+  @@index([situacao, dataEntrada])
+  @@index([pacienteId])
+  @@map("fila_espera")
+}
+
+model TentativaContato {
+  id           String           @id @default(uuid()) @db.Uuid
+  filaEsperaId String           @db.Uuid
+  dataContato  DateTime         @default(now())
+  resultado    ResultadoContato
+  observacao   String?
+  createdAt    DateTime         @default(now())
+  filaEspera   FilaEspera       @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  proximoContatoEm      DateTime?
+  autorNome             String?
+  @@index([filaEsperaId, dataContato])
+  @@map("tentativas_contato")
+}
+
+model HistoricoSituacao {
+  id           String       @id @default(uuid()) @db.Uuid
+  filaEsperaId String       @db.Uuid
+  situacao     SituacaoFila
+  motivo       String?
+  createdAt    DateTime     @default(now())
+  filaEspera   FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  autorNome             String?
+  campo                 String?
+  valorAnterior         String?
+  valorNovo             String?
+  @@index([filaEsperaId, createdAt])
+  @@map("historico_situacao_fila")
 }
