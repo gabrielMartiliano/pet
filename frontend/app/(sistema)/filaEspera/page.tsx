@@ -590,7 +590,7 @@ export default function FilaEsperaPage() {
             <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
             </button>
-            <Link href="/gestao-triagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
+            <Link href="/gestaoTriagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
               <ClipboardCheck size={16} /> Gestão de triagens
             </Link>
             <button type="button" onClick={() => {

@@ -83,55 +83,78 @@ enum ResultadoContato {
 }
 
 model FilaEspera {
-  id            String              @id @default(uuid()) @db.Uuid
-  pacienteId    String              @db.Uuid
-  dataEntrada   DateTime            @default(now())
-  situacao      SituacaoFila        @default(AGUARDANDO_TRIAGEM)
-  passouTriagem Boolean             @default(false)
-  observacao    String?
-  dataSaida     DateTime?
-  motivoSaida   String?
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
-  paciente      Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
-  tentativas    TentativaContato[]
-  historico     HistoricoSituacao[]
+  id                    String              @id @default(uuid()) @db.Uuid
+  pacienteId            String              @db.Uuid
+  dataEntrada           DateTime            @default(now())
+  situacao              SituacaoFila        @default(AGUARDANDO_TRIAGEM)
+  passouTriagem         Boolean             @default(false)
+  observacao            String?
+  dataSaida             DateTime?
+  motivoSaida           String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  paciente              Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  tentativas            TentativaContato[]
+  historico             HistoricoSituacao[]
   responsavelNome       String?
   proximoContatoEm      DateTime?
   triagemEm             DateTime?
   triagemResponsavel    String?
   triagemObservacao     String?
+  triagens              Triagem[]
 
   @@index([situacao, dataEntrada])
   @@index([pacienteId])
+  @@index([passouTriagem])
   @@map("fila_espera")
 }
 
 model TentativaContato {
-  id           String           @id @default(uuid()) @db.Uuid
-  filaEsperaId String           @db.Uuid
-  dataContato  DateTime         @default(now())
-  resultado    ResultadoContato
-  observacao   String?
-  createdAt    DateTime         @default(now())
-  filaEspera   FilaEspera       @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
-  proximoContatoEm      DateTime?
-  autorNome             String?
+  id               String           @id @default(uuid()) @db.Uuid
+  filaEsperaId     String           @db.Uuid
+  dataContato      DateTime         @default(now())
+  resultado        ResultadoContato
+  observacao       String?
+  createdAt        DateTime         @default(now())
+  filaEspera       FilaEspera       @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  proximoContatoEm DateTime?
+  autorNome        String?
+
   @@index([filaEsperaId, dataContato])
   @@map("tentativas_contato")
 }
 
 model HistoricoSituacao {
-  id           String       @id @default(uuid()) @db.Uuid
-  filaEsperaId String       @db.Uuid
-  situacao     SituacaoFila
-  motivo       String?
-  createdAt    DateTime     @default(now())
-  filaEspera   FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
-  autorNome             String?
-  campo                 String?
-  valorAnterior         String?
-  valorNovo             String?
+  id            String       @id @default(uuid()) @db.Uuid
+  filaEsperaId  String       @db.Uuid
+  situacao      SituacaoFila
+  motivo        String?
+  createdAt     DateTime     @default(now())
+  filaEspera    FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  autorNome     String?
+  campo         String?
+  valorAnterior String?
+  valorNovo     String?
+
   @@index([filaEsperaId, createdAt])
   @@map("historico_situacao_fila")
+}
+
+model Triagem {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  filaEsperaId String     @db.Uuid
+  dataTriagem  DateTime
+  responsavel  String
+  resultado    String
+  destino      String?
+  modalidade   String?
+  estagiario   String?
+  supervisor   String?
+  observacao   String?
+  createdAt    DateTime   @default(now())
+  filaEspera   FilaEspera @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+
+  @@index([filaEsperaId, dataTriagem(sort: Desc)])
+  @@index([resultado, dataTriagem(sort: Desc)])
+  @@map("triagens")
 }
