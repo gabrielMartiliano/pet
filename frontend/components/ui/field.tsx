@@ -1,4 +1,12 @@
-function Field({
+type FieldProps = {
+  label: string;
+  placeholder?: string;
+  type?: string;
+  options?: string[];
+  name?: string;
+};
+
+export function Field({
   label,
   placeholder,
   type = "text",

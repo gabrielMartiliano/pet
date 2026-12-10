@@ -1,58 +1,85 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { JwtService } from '@nestjs/jwt'
+
+const INVALID_CREDENTIALS = 'E-mail ou senha incorretos';
 
 @Injectable()
 export class AuthService {
-  constructor(private prisma: PrismaService, private jwtService: JwtService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwtService: JwtService,
+  ) {}
 
   async login(email: string, password: string) {
-  
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const normalizedEmail = email.trim().toLowerCase();
 
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
 
-    if (!user ) {
-      throw new UnauthorizedException('E-mail ou senha incorretos');
+    // Resposta genérica para não revelar se uma conta existe.
+    if (!user) {
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-     if(user.lockedUntil && user.lockedUntil > new Date()) {
-      throw new UnauthorizedException('Muitas tentativas. Tente novamente mais tarde.');
+    if (!user.ativo) {
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
-    
-    const passwordCompare = await bcrypt.compare(password, user.password);
 
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new UnauthorizedException(
+        'Muitas tentativas. Tente novamente mais tarde.',
+      );
+    }
 
-    if (!passwordCompare) {
+    const passwordMatches = await bcrypt.compare(password, user.password);
+
+    if (!passwordMatches) {
+      const nextAttempts = user.loginAttempts + 1;
+      const lockedUntil =
+        nextAttempts >= 5
+          ? new Date(Date.now() + 10 * 60 * 1000)
+          : null;
+
       await this.prisma.user.update({
-        where: { email },
+        where: { id: user.id },
         data: {
-          loginAttempts: user.loginAttempts + 1,
-          lockedUntil: user.loginAttempts + 1 >= 5 ? new Date(Date.now() + 10 * 60 * 1000) : null,
+          loginAttempts: { increment: 1 },
+          lockedUntil,
         },
       });
-      throw new UnauthorizedException('E-mail ou senha incorretos');
-    }
-    else {
-      await this.prisma.user.update({
-        where: { email },
-        data: {
-          loginAttempts: 0,
-          lockedUntil: null,
-        },
-      });
+
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    const payload = { 
-      sub: user.id, 
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        loginAttempts: 0,
+        lockedUntil: null,
+      },
+    });
+
+    // A role não vai no token: ela será lida novamente do banco
+    // pela JwtStrategy em cada requisição autenticada.
+    const accessToken = await this.jwtService.signAsync({
+      sub: user.id,
       email: user.email,
-      role: user.role 
-    
-    };
-    
+    });
+
     return {
-       access_token: await this.jwtService.signAsync(payload),
-       
-    }
+      access_token: accessToken,
+      user: {
+        id: user.id,
+        nome: user.nome,
+        email: user.email,
+        role: user.role,
+      },
+    };
   }
 }

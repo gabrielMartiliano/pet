@@ -1,16 +1,37 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+import "dotenv/config";
+
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  throw new Error("DATABASE_URL não foi configurada.");
+}
+
+const pool = new Pool({
+  connectionString,
+});
+
+const adapter = new PrismaPg(pool);
+
+const prisma = new PrismaClient({
+  adapter,
+});
 
 async function main() {
   const user = await prisma.user.upsert({
     where: { email: 'gabrielmartiliano2@gmail.com' },
     update: {},
-    create: {
-      email: 'gabrielmartiliano2@gmail.com',
-      password: '$2a$12$WdvXZe/gWW.tXeZEEMznQuyb2U3Oj26gxT1qmnehxg7U5sLlxtOza', 
-     
+  create: {
+  nome: "gabriel",
+  email: "gabrielmartiliano2@gmail.com",
+  password: "$2a$12$Q1Yp.OqPLCz/NyFQZJPLse36ibcvAqa68smR7s2u82Uypj3cftB7.",
+  role: "ADMIN",
+  updatedAt : "2026-12-09T00:00:00.000Z"
     },
   });
-  console.log({ user });
+  console.log("Administrador criado!");
 }
 main().catch(e => { console.error(e); process.exit(1); }).finally(async () => { await prisma.$disconnect(); });

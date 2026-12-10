@@ -6,13 +6,32 @@ datasource db {
   provider = "postgresql"
 }
 
+enum UserRole {
+  ADMIN
+  COORDENADOR
+  SUPERVISOR
+  ESTAGIARIO
+  RECEPCAO
+}
+
 model User {
-  id            Int       @id @default(autoincrement())
-  email         String    @unique
+  id            Int      @id @default(autoincrement())
+  nome          String
+  email         String   @unique
   password      String
-  role          String    @default("USER")
-  loginAttempts Int       @default(0)
+  role          UserRole @default(ESTAGIARIO)
+
+  ativo         Boolean  @default(true)
+
+  loginAttempts Int      @default(0)
   lockedUntil   DateTime?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([role])
+  @@index([ativo])
+  @@map("usuarios")
 }
 
 model Patient {
