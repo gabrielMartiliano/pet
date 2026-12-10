@@ -60,7 +60,9 @@ JWT_SECRET=SENHA_SUPER_SECRETA_DEVELOPMENT_2026
 # ---env Frontend (Next.js) --- 
 NEXT_PUBLIC_BACKEND_URL=http://localhost:8080/api
 ```
+Gere uma chave JWT segura com:
 
+openssl rand -base64 48
 
 ---
 
@@ -97,6 +99,42 @@ docker compose exec backend npx prisma migrate dev
 | **API Backend (NestJS)** | `http://localhost:8080/api` | Endpoints e rotas da API |
 | **Banco de Dados (PostgreSQL)** | `localhost:5432` | Conexão direta com o BD |
 | **Prisma Studio** | `http://localhost:5555` | Interface gráfica para gerenciar dados |
+
+O Nginx encaminha as requisições:
+
+- `/api/` → Backend NestJS.
+- Demais caminhos → Frontend Next.js.
+
+## Autenticação e controle de acesso
+
+O sistema utiliza autenticação baseada em JWT com armazenamento do token em cookie HttpOnly.
+
+### Fluxo de autenticação
+
+1. O usuário informa e-mail e senha na página de login.
+2. O frontend envia os dados para `POST /api/auth/login`.
+3. O backend valida as credenciais.
+4. Após autenticação, o backend gera um JWT.
+5. O token é armazenado em um cookie HttpOnly.
+6. As requisições seguintes utilizam o cookie para autenticação.
+
+### Proteção do frontend
+
+O Next.js utiliza `proxy.ts` para controlar a navegação nas páginas protegidas.
+
+O Proxy verifica a existência do cookie de sessão e redireciona usuários sem sessão para `/login`.
+
+**Observação:** o Proxy realiza uma verificação de navegação. A validação efetiva do JWT deve acontecer no backend.
+
+### Proteção do backend
+
+O NestJS utiliza:
+
+- **JwtAuthGuard:** valida a autenticação do usuário.
+- **RolesGuard:** verifica as permissões do perfil.
+- **@Roles():** define quais perfis podem acessar determinada rota.
+
+Os guards devem ser aplicados aos controllers e endpoints que exigem autenticação ou permissões específicas.
 
 ---
 
@@ -152,3 +190,6 @@ docker compose exec backend npx prisma migrate dev
   ```bash
   docker compose down -v
   ```
+
+
+

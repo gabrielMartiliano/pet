@@ -1,24 +1,70 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import type { Request } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
+
+function cookieExtractor(request: Request): string | null {
+  const cookieHeader = request.headers.cookie;
+  if (!cookieHeader) return null;
+
+  const tokenCookie = cookieHeader
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('token='));
+
+  if (!tokenCookie) return null;
+
+  const value = tokenCookie.slice('token='.length);
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private prisma: PrismaService) {
+  constructor(private readonly prisma: PrismaService) {
+    const secret = process.env.JWT_SECRET;
+    if (!secret || secret.length < 32) {
+      throw new Error('JWT_SECRET ausente ou muito curta.');
+    }
+
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: ExtractJwt.fromExtractors([
+        cookieExtractor,
+        ExtractJwt.fromAuthHeaderAsBearerToken(),
+      ]),
       ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET! ,
+      secretOrKey: secret,
     });
   }
 
-  async validate(payload: any) {
-
-    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user) {
-      throw new UnauthorizedException('Usuário não encontrado');
+  async validate(payload: { sub?: number }) {
+    if (!payload?.sub || !Number.isInteger(payload.sub)) {
+      throw new UnauthorizedException('Sessão inválida.');
     }
-    return user; 
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        nome: true,
+        email: true,
+        role: true,
+        ativo: true,
+      },
+    });
+
+    if (!user || !user.ativo) {
+      throw new UnauthorizedException('Usuário não autorizado.');
+    }
+
+    // A role vem do banco, não do payload enviado pelo navegador.
+    return user;
   }
 }

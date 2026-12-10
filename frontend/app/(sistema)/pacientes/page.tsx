@@ -51,7 +51,6 @@ type Patient = {
   dataAdmissao?: string;
   disponibilidadeHorario?: string;
   status?: string;
-  [key: string]: string | number | undefined;
 };
 
 type PatientForm = Omit<Patient, "id">;
@@ -105,10 +104,16 @@ function validateField(name: keyof PatientForm, value: string): string {
   if (name === "dataNascimento") {
     if (!clean) return "A data de nascimento é obrigatória.";
     const date = new Date(`${clean}T00:00:00`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== clean) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(clean) ||
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== clean
+    ) {
       return "Informe uma data válida.";
     }
-    if (date > new Date(new Date().toDateString())) return "A data de nascimento não pode ser futura.";
+    if (date > new Date(new Date().toDateString())) {
+      return "A data de nascimento não pode ser futura.";
+    }
   }
   if (name === "status" && !STATUS_OPTIONS.some((option) => option.value === clean)) {
     return "Selecione um status válido.";
@@ -116,10 +121,16 @@ function validateField(name: keyof PatientForm, value: string): string {
   if (name === "email" && clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
     return "Informe um e-mail válido.";
   }
-  if ((name === "telefone" || name === "telefoneResponsavel") && clean && ![10, 11].includes(onlyDigits(clean).length)) {
+  if (
+    (name === "telefone" || name === "telefoneResponsavel") &&
+    clean &&
+    ![10, 11].includes(onlyDigits(clean).length)
+  ) {
     return "Informe um telefone com DDD.";
   }
-  if (name === "cep" && clean && onlyDigits(clean).length !== 8) return "O CEP deve conter 8 números.";
+  if (name === "cep" && clean && onlyDigits(clean).length !== 8) {
+    return "O CEP deve conter 8 números.";
+  }
   return "";
 }
 
@@ -207,8 +218,11 @@ function Field({
   optionLabels?: { value: string; label: string }[];
   error?: string;
 }) {
-  const control =
-    `mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:ring-2 ${error ? "border-red-400 focus:border-red-500 focus:ring-red-100" : "border-slate-200 focus:border-sky-600 focus:ring-sky-100"}`;
+  const control = `mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:ring-2 ${
+    error
+      ? "border-red-400 focus:border-red-500 focus:ring-red-100"
+      : "border-slate-200 focus:border-sky-600 focus:ring-sky-100"
+  }`;
 
   return (
     <label className="block min-w-0 text-xs font-semibold text-slate-600">
@@ -221,7 +235,11 @@ function Field({
           className={control}
         >
           <option value="">Selecione</option>
-          {(optionLabels || options?.map((option) => ({ value: option, label: option })) || []).map((option) => (
+          {(
+            optionLabels ||
+            options?.map((option) => ({ value: option, label: option })) ||
+            []
+          ).map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
@@ -237,7 +255,11 @@ function Field({
           className={control}
         />
       )}
-      {error && <span className="mt-1 block text-[11px] font-medium text-red-600">{error}</span>}
+      {error && (
+        <span className="mt-1 block text-[11px] font-medium text-red-600">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -278,25 +300,22 @@ export default function PacientesPage() {
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
-  const request = useCallback(
-    async (path: string, init?: RequestInit) => {
-      if (!API_URL) {
-        throw new Error("NEXT_PUBLIC_BACKEND_URL não foi configurada.");
-      }
+  const request = useCallback(async (path: string, init?: RequestInit) => {
+    if (!API_URL) {
+      throw new Error("NEXT_PUBLIC_BACKEND_URL não foi configurada.");
+    }
 
-      const response = await fetch(`${API_URL}${path}`, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...init?.headers,
-        },
-        credentials: "include",
-      });
+    const response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...init?.headers,
+      },
+      credentials: "include",
+    });
 
-      return readResponse(response);
-    },
-    []
-  );
+    return readResponse(response);
+  }, []);
 
   const loadPatients = useCallback(async () => {
     try {
@@ -356,7 +375,7 @@ export default function PacientesPage() {
 
   function openEdit(patient: Patient) {
     setEditing(patient);
-    const nextForm = { ...emptyForm };
+    const nextForm: PatientForm = { ...emptyForm };
 
     (Object.keys(emptyForm) as (keyof PatientForm)[]).forEach((key) => {
       const value = patient[key];
@@ -397,18 +416,21 @@ export default function PacientesPage() {
       }));
       setCepMessage("Endereço preenchido automaticamente. Confira os dados.");
     } catch (err) {
-      setCepMessage(err instanceof Error ? err.message : "Erro ao consultar o CEP.");
+      setCepMessage(
+        err instanceof Error ? err.message : "Erro ao consultar o CEP."
+      );
     } finally {
       setCepLoading(false);
     }
   }
 
   function updateField(name: keyof PatientForm, value: string) {
-    const nextValue = name === "cpf"
-      ? formatCpf(value)
-      : name === "cep"
-        ? onlyDigits(value).slice(0, 8).replace(/^(\d{5})(\d)/, "$1-$2")
-        : value;
+    const nextValue =
+      name === "cpf"
+        ? formatCpf(value)
+        : name === "cep"
+          ? onlyDigits(value).slice(0, 8).replace(/^(\d{5})(\d)/, "$1-$2")
+          : value;
     setForm((current) => ({ ...current, [name]: nextValue }));
     setFormErrors((current) => ({
       ...current,
@@ -423,8 +445,14 @@ export default function PacientesPage() {
 
   function validateForm(values: PatientForm): FormErrors {
     const fields: (keyof PatientForm)[] = [
-      "nomeCompleto", "cpf", "dataNascimento", "status",
-      "email", "telefone", "telefoneResponsavel", "cep",
+      "nomeCompleto",
+      "cpf",
+      "dataNascimento",
+      "status",
+      "email",
+      "telefone",
+      "telefoneResponsavel",
+      "cep",
     ];
     const nextErrors: FormErrors = {};
     fields.forEach((field) => {
@@ -479,9 +507,7 @@ export default function PacientesPage() {
       setFormErrors({});
       await loadPatients();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Não foi possível salvar."
-      );
+      setError(err instanceof Error ? err.message : "Não foi possível salvar.");
     } finally {
       setSaving(false);
     }
@@ -509,51 +535,368 @@ export default function PacientesPage() {
     <>
       <Section title="1. Dados pessoais" icon={<UserRound size={17} />}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12">
-          <div className="xl:col-span-3"><Field label="Nome completo *" name="nomeCompleto" value={form.nomeCompleto || ""} onChange={updateField} placeholder="Nome completo do paciente" error={formErrors.nomeCompleto} /></div>
-          <div className="xl:col-span-3"><Field label="Nome social" name="nomeSocial" value={form.nomeSocial || ""} onChange={updateField} placeholder="Nome social" /></div>
-          <div className="xl:col-span-3"><Field label="CPF *" name="cpf" value={form.cpf || ""} onChange={updateField} placeholder="000.000.000-00" error={formErrors.cpf} /></div>
-          <div className="xl:col-span-3"><Field label="RG" name="rg" value={form.rg || ""} onChange={updateField} placeholder="Número do RG" /></div>
-          <div className="xl:col-span-3"><Field label="Data de nascimento *" name="dataNascimento" type="date" value={form.dataNascimento || ""} onChange={updateField} error={formErrors.dataNascimento} /></div>
-          <div className="xl:col-span-2"><Field label="Gênero" name="genero" value={form.genero || ""} onChange={updateField} options={["Feminino", "Masculino", "Outro", "Não informado"]} /></div>
-          <div className="xl:col-span-3"><Field label="Telefone celular" name="telefone" value={form.telefone || ""} onChange={updateField} placeholder="(00) 00000-0000" error={formErrors.telefone} /></div>
-          <div className="xl:col-span-4"><Field label="E-mail" name="email" type="email" value={form.email || ""} onChange={updateField} placeholder="email@exemplo.com" error={formErrors.email} /></div>
-          <div className="xl:col-span-2"><Field label="Perfil social" name="perfilSocial" value={form.perfilSocial || ""} onChange={updateField} options={["Baixa renda", "Vulnerabilidade", "Outros"]} /></div>
-          <div className="xl:col-span-2"><Field label="Raça/etnia" name="racaEtnia" value={form.racaEtnia || ""} onChange={updateField} options={["Branca", "Preta", "Parda", "Amarela", "Indígena", "Não informado"]} /></div>
-          <div className="xl:col-span-3"><Field label="Estado civil" name="estadoCivil" value={form.estadoCivil || ""} onChange={updateField} options={["Solteiro(a)", "Casado(a)", "Divorciado(a)", "Viúvo(a)", "União estável"]} /></div>
-          <div className="xl:col-span-2"><Field label="Escolaridade" name="escolaridade" value={form.escolaridade || ""} onChange={updateField} options={["Fundamental", "Médio", "Superior", "Pós-graduação", "Não alfabetizado"]} /></div>
-          <div className="xl:col-span-3"><Field label="Nº de filhos" name="numeroFilhos" value={form.numeroFilhos || ""} onChange={updateField} options={["Nenhum", "1", "2", "3", "4 ou mais"]} /></div>
-          <div className="xl:col-span-4"><Field label="Nome do responsável" name="nomeResponsavel" value={form.nomeResponsavel || ""} onChange={updateField} placeholder="Nome do responsável" /></div>
-          <div className="xl:col-span-3"><Field label="Telefone do responsável" name="telefoneResponsavel" value={form.telefoneResponsavel || ""} onChange={updateField} placeholder="(00) 00000-0000" error={formErrors.telefoneResponsavel} /></div>
-          <div className="xl:col-span-2"><Field label="Contato rede de apoio" name="contatoRedeApoio" value={form.contatoRedeApoio || ""} onChange={updateField} options={["Sim", "Não"]} /></div>
-          <div className="xl:col-span-3"><Field label="Envio de documentos" name="envioDocumentos" value={form.envioDocumentos || ""} onChange={updateField} options={["Enviar", "Pendente", "Não necessário"]} /></div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Nome completo *"
+              name="nomeCompleto"
+              value={form.nomeCompleto || ""}
+              onChange={updateField}
+              placeholder="Nome completo do paciente"
+              error={formErrors.nomeCompleto}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Nome social"
+              name="nomeSocial"
+              value={form.nomeSocial || ""}
+              onChange={updateField}
+              placeholder="Nome social"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="CPF *"
+              name="cpf"
+              value={form.cpf || ""}
+              onChange={updateField}
+              placeholder="000.000.000-00"
+              error={formErrors.cpf}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="RG"
+              name="rg"
+              value={form.rg || ""}
+              onChange={updateField}
+              placeholder="Número do RG"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Data de nascimento *"
+              name="dataNascimento"
+              type="date"
+              value={form.dataNascimento || ""}
+              onChange={updateField}
+              error={formErrors.dataNascimento}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Gênero"
+              name="genero"
+              value={form.genero || ""}
+              onChange={updateField}
+              options={["Feminino", "Masculino", "Outro", "Não informado"]}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Telefone celular"
+              name="telefone"
+              value={form.telefone || ""}
+              onChange={updateField}
+              placeholder="(00) 00000-0000"
+              error={formErrors.telefone}
+            />
+          </div>
+          <div className="xl:col-span-4">
+            <Field
+              label="E-mail"
+              name="email"
+              type="email"
+              value={form.email || ""}
+              onChange={updateField}
+              placeholder="email@exemplo.com"
+              error={formErrors.email}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Perfil social"
+              name="perfilSocial"
+              value={form.perfilSocial || ""}
+              onChange={updateField}
+              options={["Baixa renda", "Vulnerabilidade", "Outros"]}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Raça/etnia"
+              name="racaEtnia"
+              value={form.racaEtnia || ""}
+              onChange={updateField}
+              options={[
+                "Branca",
+                "Preta",
+                "Parda",
+                "Amarela",
+                "Indígena",
+                "Não informado",
+              ]}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Estado civil"
+              name="estadoCivil"
+              value={form.estadoCivil || ""}
+              onChange={updateField}
+              options={[
+                "Solteiro(a)",
+                "Casado(a)",
+                "Divorciado(a)",
+                "Viúvo(a)",
+                "União estável",
+              ]}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Escolaridade"
+              name="escolaridade"
+              value={form.escolaridade || ""}
+              onChange={updateField}
+              options={[
+                "Fundamental",
+                "Médio",
+                "Superior",
+                "Pós-graduação",
+                "Não alfabetizado",
+              ]}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Nº de filhos"
+              name="numeroFilhos"
+              value={form.numeroFilhos || ""}
+              onChange={updateField}
+              options={["Nenhum", "1", "2", "3", "4 ou mais"]}
+            />
+          </div>
+          <div className="xl:col-span-4">
+            <Field
+              label="Nome do responsável"
+              name="nomeResponsavel"
+              value={form.nomeResponsavel || ""}
+              onChange={updateField}
+              placeholder="Nome do responsável"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Telefone do responsável"
+              name="telefoneResponsavel"
+              value={form.telefoneResponsavel || ""}
+              onChange={updateField}
+              placeholder="(00) 00000-0000"
+              error={formErrors.telefoneResponsavel}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Contato rede de apoio"
+              name="contatoRedeApoio"
+              value={form.contatoRedeApoio || ""}
+              onChange={updateField}
+              options={["Sim", "Não"]}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Envio de documentos"
+              name="envioDocumentos"
+              value={form.envioDocumentos || ""}
+              onChange={updateField}
+              options={["Enviar", "Pendente", "Não necessário"]}
+            />
+          </div>
         </div>
       </Section>
 
       <Section title="2. Endereço" icon={<MapPin size={17} />}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-2">
-            <Field label="CEP" name="cep" value={form.cep || ""} onChange={updateField} placeholder="00000-000" error={formErrors.cep} />
-            {cepLoading && <p className="mt-1 text-[11px] text-sky-700">Consultando CEP...</p>}
-            {!cepLoading && cepMessage && <p className={`mt-1 text-[11px] ${cepMessage.startsWith("Endereço") ? "text-emerald-700" : "text-amber-700"}`}>{cepMessage}</p>}
+            <Field
+              label="CEP"
+              name="cep"
+              value={form.cep || ""}
+              onChange={updateField}
+              placeholder="00000-000"
+              error={formErrors.cep}
+            />
+            {cepLoading && (
+              <p className="mt-1 text-[11px] text-sky-700">Consultando CEP...</p>
+            )}
+            {!cepLoading && cepMessage && (
+              <p
+                className={`mt-1 text-[11px] ${
+                  cepMessage.startsWith("Endereço")
+                    ? "text-emerald-700"
+                    : "text-amber-700"
+                }`}
+              >
+                {cepMessage}
+              </p>
+            )}
           </div>
-          <div className="xl:col-span-4"><Field label="Logradouro (Rua/Avenida)" name="logradouro" value={form.logradouro || ""} onChange={updateField} placeholder="Rua, avenida, etc." /></div>
-          <div className="xl:col-span-1"><Field label="Número" name="numero" value={form.numero || ""} onChange={updateField} placeholder="Nº" /></div>
-          <div className="xl:col-span-5"><Field label="Complemento" name="complemento" value={form.complemento || ""} onChange={updateField} placeholder="Apartamento, bloco, referência..." /></div>
-          <div className="xl:col-span-3"><Field label="Bairro" name="bairro" value={form.bairro || ""} onChange={updateField} placeholder="Bairro" /></div>
-          <div className="xl:col-span-3"><Field label="Cidade" name="cidade" value={form.cidade || ""} onChange={updateField} placeholder="Cidade" /></div>
-          <div className="xl:col-span-3"><Field label="Estado (UF)" name="estado" value={form.estado || ""} onChange={updateField} options={["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"]} /></div>
+          <div className="xl:col-span-4">
+            <Field
+              label="Logradouro (Rua/Avenida)"
+              name="logradouro"
+              value={form.logradouro || ""}
+              onChange={updateField}
+              placeholder="Rua, avenida, etc."
+            />
+          </div>
+          <div className="xl:col-span-1">
+            <Field
+              label="Número"
+              name="numero"
+              value={form.numero || ""}
+              onChange={updateField}
+              placeholder="Nº"
+            />
+          </div>
+          <div className="xl:col-span-5">
+            <Field
+              label="Complemento"
+              name="complemento"
+              value={form.complemento || ""}
+              onChange={updateField}
+              placeholder="Apartamento, bloco, referência..."
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Bairro"
+              name="bairro"
+              value={form.bairro || ""}
+              onChange={updateField}
+              placeholder="Bairro"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Cidade"
+              name="cidade"
+              value={form.cidade || ""}
+              onChange={updateField}
+              placeholder="Cidade"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Estado (UF)"
+              name="estado"
+              value={form.estado || ""}
+              onChange={updateField}
+              options={[
+                "AC",
+                "AL",
+                "AP",
+                "AM",
+                "BA",
+                "CE",
+                "DF",
+                "ES",
+                "GO",
+                "MA",
+                "MT",
+                "MS",
+                "MG",
+                "PA",
+                "PB",
+                "PR",
+                "PE",
+                "PI",
+                "RJ",
+                "RN",
+                "RS",
+                "RO",
+                "RR",
+                "SC",
+                "SP",
+                "SE",
+                "TO",
+              ]}
+            />
+          </div>
         </div>
       </Section>
 
       <Section title="3. Dados específicos" icon={<ClipboardList size={17} />}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12">
-          <div className="xl:col-span-3"><Field label="Demanda" name="demanda" value={form.demanda || ""} onChange={updateField} placeholder="Descreva a demanda" /></div>
-          <div className="xl:col-span-4"><Field label="Descrição da queixa" name="descricaoQueixa" value={form.descricaoQueixa || ""} onChange={updateField} placeholder="Descreva a queixa" /></div>
-          <div className="xl:col-span-3"><Field label="Tipo de atendimento" name="tipoAtendimento" value={form.tipoAtendimento || ""} onChange={updateField} options={["Consulta", "Acompanhamento", "Retorno", "Outro"]} /></div>
-          <div className="xl:col-span-2"><Field label="Necessidades específicas" name="necessidadesEspecificas" value={form.necessidadesEspecificas || ""} onChange={updateField} placeholder="Descreva" /></div>
-          <div className="xl:col-span-3"><Field label="Data de admissão" name="dataAdmissao" type="date" value={form.dataAdmissao || ""} onChange={updateField} /></div>
-          <div className="xl:col-span-4"><Field label="Disponibilidade de horário" name="disponibilidadeHorario" value={form.disponibilidadeHorario || ""} onChange={updateField} options={["Calendário", "Manhã", "Tarde", "Noite", "Integral"]} /></div>
-          <div className="xl:col-span-3"><Field label="Status *" name="status" value={form.status || ""} onChange={updateField} optionLabels={STATUS_OPTIONS.map((option) => ({ value: option.value, label: option.label }))} error={formErrors.status} /></div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Demanda"
+              name="demanda"
+              value={form.demanda || ""}
+              onChange={updateField}
+              placeholder="Descreva a demanda"
+            />
+          </div>
+          <div className="xl:col-span-4">
+            <Field
+              label="Descrição da queixa"
+              name="descricaoQueixa"
+              value={form.descricaoQueixa || ""}
+              onChange={updateField}
+              placeholder="Descreva a queixa"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Tipo de atendimento"
+              name="tipoAtendimento"
+              value={form.tipoAtendimento || ""}
+              onChange={updateField}
+              options={["Consulta", "Acompanhamento", "Retorno", "Outro"]}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <Field
+              label="Necessidades específicas"
+              name="necessidadesEspecificas"
+              value={form.necessidadesEspecificas || ""}
+              onChange={updateField}
+              placeholder="Descreva"
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Data de admissão"
+              name="dataAdmissao"
+              type="date"
+              value={form.dataAdmissao || ""}
+              onChange={updateField}
+            />
+          </div>
+          <div className="xl:col-span-4">
+            <Field
+              label="Disponibilidade de horário"
+              name="disponibilidadeHorario"
+              value={form.disponibilidadeHorario || ""}
+              onChange={updateField}
+              options={["Calendário", "Manhã", "Tarde", "Noite", "Integral"]}
+            />
+          </div>
+          <div className="xl:col-span-3">
+            <Field
+              label="Status *"
+              name="status"
+              value={form.status || ""}
+              onChange={updateField}
+              optionLabels={STATUS_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+              }))}
+              error={formErrors.status}
+            />
+          </div>
         </div>
       </Section>
     </>
@@ -564,8 +907,12 @@ export default function PacientesPage() {
       <div className="w-full min-w-0 space-y-5">
         <header className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#12466b]">Pacientes</h1>
-            <p className="mt-1 text-sm text-slate-500">Gerencie os cadastros de pacientes do sistema.</p>
+            <h1 className="text-2xl font-bold tracking-tight text-[#12466b]">
+              Pacientes
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Gerencie os cadastros de pacientes do sistema.
+            </p>
           </div>
           <button
             onClick={openCreate}
@@ -580,7 +927,9 @@ export default function PacientesPage() {
             <div className="flex items-center justify-between text-sm text-slate-500">
               Total de pacientes <Users size={18} className="text-sky-700" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-slate-800">{patients.length}</p>
+            <p className="mt-2 text-2xl font-bold text-slate-800">
+              {patients.length}
+            </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="text-sm text-slate-500">Aguardando triagem</div>
@@ -599,12 +948,19 @@ export default function PacientesPage() {
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="font-semibold text-slate-800">Lista de pacientes</h2>
-              <p className="text-xs text-slate-500">{filtered.length} registro(s) encontrado(s)</p>
+              <h2 className="font-semibold text-slate-800">
+                Lista de pacientes
+              </h2>
+              <p className="text-xs text-slate-500">
+                {filtered.length} registro(s) encontrado(s)
+              </p>
             </div>
             <div className="flex gap-2">
               <div className="relative min-w-0 flex-1 sm:w-72">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   value={search}
                   onChange={(event) => {
@@ -638,42 +994,92 @@ export default function PacientesPage() {
                   <th className="px-4 py-3 font-semibold">Paciente</th>
                   <th className="px-4 py-3 font-semibold">CPF</th>
                   <th className="px-4 py-3 font-semibold">Telefone</th>
-                  <th className="px-4 py-3 font-semibold">Data de nascimento</th>
+                  <th className="px-4 py-3 font-semibold">
+                    Data de nascimento
+                  </th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 text-right font-semibold">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
-                  <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">Carregando pacientes...</td></tr>
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-4 py-12 text-center text-slate-500"
+                    >
+                      Carregando pacientes...
+                    </td>
+                  </tr>
                 ) : visiblePatients.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-12 text-center">
                       <Users size={30} className="mx-auto mb-2 text-slate-300" />
-                      <p className="font-medium text-slate-600">Nenhum paciente encontrado</p>
-                      <p className="mt-1 text-xs text-slate-400">Cadastre um paciente ou altere sua pesquisa.</p>
+                      <p className="font-medium text-slate-600">
+                        Nenhum paciente encontrado
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Cadastre um paciente ou altere sua pesquisa.
+                      </p>
                     </td>
                   </tr>
                 ) : (
                   visiblePatients.map((patient) => (
-                    <tr key={patient.id} className="transition hover:bg-slate-50/70">
+                    <tr
+                      key={patient.id}
+                      className="transition hover:bg-slate-50/70"
+                    >
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-800">{patient.nomeCompleto || "Sem nome"}</div>
-                        {patient.email && <div className="mt-0.5 text-xs text-slate-400">{patient.email}</div>}
+                        <div className="font-semibold text-slate-800">
+                          {patient.nomeCompleto || "Sem nome"}
+                        </div>
+                        {patient.email && (
+                          <div className="mt-0.5 text-xs text-slate-400">
+                            {patient.email}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">{patient.cpf || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{patient.telefone || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{formatDate(patient.dataNascimento)}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {patient.cpf || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {patient.telefone || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {formatDate(patient.dataNascimento)}
+                      </td>
                       <td className="px-4 py-3">
                         <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-                          {STATUS_OPTIONS.find((option) => option.value === patient.status)?.label || patient.status || "Não informado"}
+                          {STATUS_OPTIONS.find(
+                            (option) => option.value === patient.status
+                          )?.label ||
+                            patient.status ||
+                            "Não informado"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
-                          <button onClick={() => setViewing(patient)} title="Visualizar" className="rounded-md p-2 text-slate-500 hover:bg-sky-50 hover:text-sky-700"><Eye size={16} /></button>
-                          <button onClick={() => openEdit(patient)} title="Editar" className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"><Pencil size={16} /></button>
-                          <button onClick={() => void handleDelete(patient)} title="Excluir" className="rounded-md p-2 text-slate-500 hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button>
+                          <button
+                            onClick={() => setViewing(patient)}
+                            title="Visualizar"
+                            className="rounded-md p-2 text-slate-500 hover:bg-sky-50 hover:text-sky-700"
+                          >
+                            <Eye size={16} />
+                          </button>
+                          <button
+                            onClick={() => openEdit(patient)}
+                            title="Editar"
+                            className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Pencil size={16} />
+                          </button>
+                          <button
+                            onClick={() => void handleDelete(patient)}
+                            title="Excluir"
+                            className="rounded-md p-2 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 size={16} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -697,7 +1103,9 @@ export default function PacientesPage() {
               </button>
               <button
                 disabled={page >= totalPages}
-                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                onClick={() =>
+                  setPage((current) => Math.min(totalPages, current + 1))
+                }
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-3 text-xs text-slate-600 disabled:opacity-40"
               >
                 Próxima <ChevronRight size={14} />
@@ -715,22 +1123,43 @@ export default function PacientesPage() {
                 <h2 className="text-lg font-bold text-[#12466b]">
                   {editing ? "Editar paciente" : "Cadastrar paciente"}
                 </h2>
-                <p className="text-xs text-slate-500">Preencha os dados para salvar o cadastro.</p>
+                <p className="text-xs text-slate-500">
+                  Preencha os dados para salvar o cadastro.
+                </p>
               </div>
-              <button onClick={() => setModalOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar">
+              <button
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                aria-label="Fechar"
+              >
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="min-h-0 flex-1 overflow-y-auto p-5 md:p-7">
+            <form
+              onSubmit={handleSave}
+              className="min-h-0 flex-1 overflow-y-auto p-5 md:p-7"
+            >
               <div className="space-y-6">{inputRows}</div>
               <div className="mt-6 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
-                <button type="button" onClick={() => setModalOpen(false)} className="h-10 rounded-lg border border-slate-200 px-5 text-sm font-medium text-slate-600 hover:bg-slate-50">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="h-10 rounded-lg border border-slate-200 px-5 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                >
                   Cancelar
                 </button>
-                <button type="submit" disabled={saving} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#075078] px-6 text-sm font-semibold text-white hover:bg-[#063d5d] disabled:opacity-60">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#075078] px-6 text-sm font-semibold text-white hover:bg-[#063d5d] disabled:opacity-60"
+                >
                   <Save size={16} />
-                  {saving ? "Salvando..." : editing ? "Salvar alterações" : "Cadastrar paciente"}
+                  {saving
+                    ? "Salvando..."
+                    : editing
+                      ? "Salvar alterações"
+                      : "Cadastrar paciente"}
                 </button>
               </div>
             </form>
@@ -743,10 +1172,16 @@ export default function PacientesPage() {
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 p-5">
               <div>
-                <h2 className="text-lg font-bold text-[#12466b]">Dados do paciente</h2>
+                <h2 className="text-lg font-bold text-[#12466b]">
+                  Dados do paciente
+                </h2>
                 <p className="text-sm text-slate-500">{viewing.nomeCompleto}</p>
               </div>
-              <button onClick={() => setViewing(null)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar">
+              <button
+                onClick={() => setViewing(null)}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                aria-label="Fechar"
+              >
                 <X size={20} />
               </button>
             </div>
@@ -772,17 +1207,34 @@ export default function PacientesPage() {
                 ["Tipo de atendimento", viewing.tipoAtendimento],
                 ["Status", viewing.status],
               ].map(([label, value]) => (
-                <div key={label} className="min-w-0 border-b border-slate-100 pb-2">
-                  <p className="text-xs font-semibold text-slate-500">{label}</p>
-                  <p className="mt-1 break-words text-sm text-slate-800">{value || "—"}</p>
+                <div
+                  key={label}
+                  className="min-w-0 border-b border-slate-100 pb-2"
+                >
+                  <p className="text-xs font-semibold text-slate-500">
+                    {label}
+                  </p>
+                  <p className="mt-1 break-words text-sm text-slate-800">
+                    {value || "—"}
+                  </p>
                 </div>
               ))}
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 p-5">
-              <button onClick={() => { const patient = viewing; setViewing(null); openEdit(patient); }} className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white hover:bg-[#063d5d]">
+              <button
+                onClick={() => {
+                  const patient = viewing;
+                  setViewing(null);
+                  openEdit(patient);
+                }}
+                className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white hover:bg-[#063d5d]"
+              >
                 <Pencil size={15} /> Editar
               </button>
-              <button onClick={() => setViewing(null)} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-600 hover:bg-slate-50">
+              <button
+                onClick={() => setViewing(null)}
+                className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-600 hover:bg-slate-50"
+              >
                 Fechar
               </button>
             </div>

@@ -32,6 +32,7 @@ type Patient = {
 type Attempt = {
   id: string;
   dataContato: string;
+  createdAt?: string | null;
   resultado: string;
   observacao?: string | null;
   proximoContatoEm?: string | null;
@@ -146,6 +147,26 @@ function dateBR(value?: string | null): string {
   if (!value) return '—';
   const date = parseLocalDate(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('pt-BR');
+}
+
+// Exibe o instante real do evento no fuso de Palmas/Tocantins.
+function dateTimeBR(value?: string | null): string {
+  if (!value) return '—';
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+
+  const formatted = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Araguaina',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(date);
+
+  return formatted.replace(',', ' às');
 }
 
 function dateKey(value?: string | null): string {
@@ -713,7 +734,7 @@ export default function FilaEsperaPage() {
             </table>
           </div>
         </section>
-        <p className="text-xs text-slate-500">O histórico é somente para consulta. Para registrar alterações, use as ações da linha do paciente. Datas são exibidas sem horário.</p>
+        <p className="text-xs text-slate-500">O histórico é somente para consulta. Para registrar alterações, use as ações da linha do paciente. Os eventos exibem data e horário de registro no fuso de Palmas (TO); datas previstas continuam exibidas somente como data.</p>
       </div>
 
       {createOpen && (
@@ -795,7 +816,7 @@ export default function FilaEsperaPage() {
                   {selected.triagemEm && (
                     <div className="mt-4 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3">
                       <p className="text-sm font-semibold text-emerald-900">Dados da triagem</p>
-                      <p className="mt-1 text-sm text-emerald-800">{dateBR(selected.triagemEm)} · {selected.triagemResponsavel || 'Responsável não informado'}</p>
+                      <p className="mt-1 text-sm text-emerald-800">{dateTimeBR(selected.triagemEm)} · {selected.triagemResponsavel || 'Responsável não informado'}</p>
                       {selected.triagemObservacao && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{selected.triagemObservacao}</p>}
                     </div>
                   )}
@@ -809,7 +830,10 @@ export default function FilaEsperaPage() {
                         <article key={attempt.id} className="rounded-lg border border-slate-200 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-sm font-semibold">{dateBR(attempt.dataContato)} · {resultLabel(attempt.resultado)}</p>
-                            <span className="text-xs text-slate-500">{attempt.autorNome || 'Usuário não identificado'}</span>
+                            <span className="text-xs text-slate-500">
+                              {attempt.autorNome || 'Usuário não identificado'}
+                              {attempt.createdAt ? ` · Registrado em ${dateTimeBR(attempt.createdAt)}` : ''}
+                            </span>
                           </div>
                           {attempt.observacao && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{attempt.observacao}</p>}
                           {attempt.proximoContatoEm && <p className="mt-1 text-xs text-indigo-700">Retorno previsto: {dateBR(attempt.proximoContatoEm)}</p>}
@@ -827,7 +851,7 @@ export default function FilaEsperaPage() {
                         <article key={item.id} className="rounded-lg border border-slate-200 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-sm font-semibold">{historyFieldLabel(item.campo, item.situacao)}</p>
-                            <span className="text-xs text-slate-500">{dateBR(item.createdAt)} · {item.autorNome || 'Usuário não identificado'}</span>
+                            <span className="text-xs text-slate-500">{dateTimeBR(item.createdAt)} · {item.autorNome || 'Usuário não identificado'}</span>
                           </div>
                           {(item.valorAnterior || item.valorNovo) && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{formatHistoryValue(item.campo, item.valorAnterior)} → {formatHistoryValue(item.campo, item.valorNovo)}</p>}
                           {item.motivo && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{item.motivo}</p>}
