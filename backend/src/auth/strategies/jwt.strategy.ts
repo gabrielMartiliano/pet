@@ -55,7 +55,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         id: true,
         nome: true,
         email: true,
-        role: true,
+        accessRole: true,
+        funcoes: true,
         ativo: true,
       },
     });
@@ -64,7 +65,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Usuário não autorizado.');
     }
 
-    // A role vem do banco, não do payload enviado pelo navegador.
+    // Perfil e funções vêm do banco, nunca do payload enviado pelo navegador.
     return user;
   }
 }

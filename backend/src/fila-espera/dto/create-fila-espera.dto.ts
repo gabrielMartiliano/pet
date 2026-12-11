@@ -1,8 +1,8 @@
-import { IsDateString, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsDateString, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class CreateFilaEsperaDto {
   @IsUUID()
-  pacienteId: string;
+  pacienteId!: string;
 
   @IsOptional()
   @IsDateString()
@@ -10,6 +10,6 @@ export class CreateFilaEsperaDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(4000)
+  @MaxLength(2000)
   observacao?: string;
 }

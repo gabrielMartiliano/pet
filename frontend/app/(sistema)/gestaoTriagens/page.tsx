@@ -1,130 +1,243 @@
 'use client';
 
-import Link from 'next/link';
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronLeft,
-  ChevronRight, ClipboardCheck, ExternalLink, History, RefreshCw, Search,
-  Users, X,
+  Search,
+  RefreshCw,
+  ClipboardCheck,
+  Clock3,
+  Users,
+  ArrowUpRight,
+  CalendarDays,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  UserRound,
+  ChevronRight,
 } from 'lucide-react';
 
+type TeamFunction = 'COORDENADOR' | 'SUPERVISOR' | 'ESTAGIARIO' | 'RECEPCAO';
+type TeamMember = { id: number; nome: string; accessRole: 'ADMIN' | 'USUARIO'; funcoes: TeamFunction[] };
+type Modality =
+  | 'AVALIACAO_PSICOLOGICA'
+  | 'PSICOTERAPIA_INDIVIDUAL'
+  | 'PSICOTERAPIA_GRUPO';
+type Outcome = 'PERMANECE_CEPSI' | 'ENCAMINHAMENTO_EXTERNO';
+
+type UserRef = { id: number; nome: string; accessRole?: string; funcoes?: TeamFunction[] } | null;
+type InternalReferral = {
+  id: string;
+  estagiarioId?: number | null;
+  supervisorId?: number | null;
+  modalidade: Modality;
+  situacao: string;
+  estagiario?: UserRef;
+  supervisor?: UserRef;
+  estagiarioNomeSnapshot?: string | null;
+  supervisorNomeSnapshot?: string | null;
+};
+type Triage = {
+  id: string;
+  dataTriagem: string;
+  responsavelNome: string;
+  resultado: Outcome;
+  servicoDestino?: string | null;
+  motivoEncaminhamento?: string | null;
+  observacao?: string | null;
+  responsavel?: UserRef;
+  encaminhamentos?: InternalReferral[];
+};
 type Patient = {
   id: string;
   nomeCompleto: string;
   nomeSocial?: string | null;
   cpf?: string | null;
-  telefone?: string | null;
   telefoneCelular?: string | null;
+  telefone?: string | null;
+  demanda?: string | null;
+  descricaoQueixa?: string | null;
+  tipoAtendimento?: string | null;
+  disponibilidadeHorario?: string | null;
+  dataNascimento?: string | null;
+  nomeResponsavel?: string | null;
+  telefoneResponsavel?: string | null;
+  necessidadesEspecificas?: string | null;
+  contatoRedeApoio?: string | null;
 };
-
-type Triage = {
-  id: string;
-  filaEsperaId: string;
-  dataTriagem: string;
-  responsavel: string;
-  resultado: string;
-  destino?: string | null;
-  modalidade?: string | null;
-  estagiario?: string | null;
-  supervisor?: string | null;
-  observacao?: string | null;
-  createdAt: string;
-};
-
 type QueueEntry = {
   id: string;
   dataEntrada: string;
   situacao: string;
   passouTriagem: boolean;
   paciente: Patient;
-  triagemEm?: string | null;
-  triagemResponsavel?: string | null;
-  triagemObservacao?: string | null;
   triagens?: Triage[];
+  proximoContatoEm?: string | null;
 };
-
-type Pagination = { page: number; limit: number; total: number; totalPages: number };
-type Stats = { pending: number; completed: number; externalReferral: number; waitingList: number; permanentCEPSI: number };
-type Tab = 'PENDENTE' | 'REALIZADA';
-
-type TriageForm = {
-  dataTriagem: string;
-  responsavel: string;
+type QueueHistoryEvent = {
+  id: string;
+  situacao: string;
+  motivo?: string | null;
+  createdAt: string;
+  autorNome?: string | null;
+  campo?: string | null;
+  valorAnterior?: string | null;
+  valorNovo?: string | null;
+};
+type ContactAttempt = {
+  id: string;
+  dataContato: string;
   resultado: string;
-  destino: string;
-  modalidade: string;
-  estagiario: string;
-  supervisor: string;
-  observacao: string;
+  observacao?: string | null;
+  proximoContatoEm?: string | null;
 };
+type QueueEntryDetails = QueueEntry & {
+  historico?: QueueHistoryEvent[];
+  tentativas?: ContactAttempt[];
+  dataSaida?: string | null;
+  motivoSaida?: string | null;
+};
+type StageTimelineEvent = {
+  id: string;
+  date: string;
+  title: string;
+  description?: string | null;
+  author?: string | null;
+  category: 'entrada' | 'triagem' | 'historico' | 'contato';
+};
+type TabKey = 'pendentes' | 'cepsi' | 'externos' | 'historico';
+type Allocation = { estagiarioId: string; supervisorId: string };
 
 const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
-const RESULTADOS = [
-  { value: 'ENCAMINHAMENTO_EXTERNO', label: 'Encaminhamento para outro serviço' },
-  { value: 'LISTA_ESPERA', label: 'Permanecer na lista de espera' },
-  { value: 'PERMANENCIA_CEPSI', label: 'Permanência no CEPSI' },
-] as const;
-const MODALIDADES = [
-  { value: 'AVALIACAO_PSICOLOGICA', label: 'Avaliação psicológica' },
-  { value: 'PSICOTERAPIA_INDIVIDUAL_PSICANALISE', label: 'Psicoterapia individual / Psicanálise' },
-  { value: 'PSICOTERAPIA_GRUPO', label: 'Psicoterapia em grupo' },
-] as const;
-const TERMINAIS = ['DESISTIU', 'FINALIZADO', 'CANCELADO', 'ENCAMINHADO_OUTRO_SERVICO'];
+const MODALITIES: { value: Modality; label: string; description: string }[] = [
+  {
+    value: 'AVALIACAO_PSICOLOGICA',
+    label: 'Avaliação psicológica',
+    description: 'Etapa de avaliação antes da definição do acompanhamento.',
+  },
+  {
+    value: 'PSICOTERAPIA_INDIVIDUAL',
+    label: 'Psicoterapia individual / Psicanálise',
+    description: 'Acompanhamento individual.',
+  },
+  {
+    value: 'PSICOTERAPIA_GRUPO',
+    label: 'Psicoterapia em grupo',
+    description: 'Acompanhamento em modalidade grupal.',
+  },
+];
+const TERMINAL = ['DESISTIU', 'FINALIZADO', 'CANCELADO', 'ENCAMINHADO_OUTRO_SERVICO'];
 
-function today(): string {
+function localToday() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-function parseLocalDate(value?: string | null): Date {
-  if (!value) return new Date(Number.NaN);
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value);
+function toApiDate(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  if (!year || !month || !day) return undefined;
+  return new Date(year, month - 1, day, 12, 0, 0).toISOString();
 }
-function dateBR(value?: string | null): string {
-  const date = parseLocalDate(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('pt-BR');
+function parseDate(value?: string | null) {
+  if (!value) return null;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T12:00:00`)
+    : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
-function toApiDate(value: string): string | undefined {
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return undefined;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12).toISOString();
+function dateBR(value?: string | null) {
+  const d = parseDate(value);
+  return d ? d.toLocaleDateString('pt-BR') : '—';
 }
-function daysWaiting(value: string): number {
-  const start = parseLocalDate(value);
-  if (Number.isNaN(start.getTime())) return 0;
-  const todayDate = new Date();
-  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
-  const todayDay = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate()).getTime();
-  return Math.max(0, Math.floor((todayDay - startDay) / 86400000));
+function dateTimeBR(value?: string | null) {
+  const d = parseDate(value);
+  return d
+    ? `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+    : 'Data não informada';
 }
-function resultLabel(value?: string | null): string {
-  return RESULTADOS.find((item) => item.value === value)?.label ?? value ?? 'Resultado não informado';
+function situationLabel(value?: string | null) {
+  const labels: Record<string, string> = {
+    AGUARDANDO_TRIAGEM: 'Aguardando triagem',
+    TRIAGEM_REALIZADA: 'Triagem realizada',
+    AGUARDANDO_VAGA: 'Aguardando vaga/equipe',
+    AGUARDANDO_ATENDIMENTO: 'Aguardando atendimento',
+    EM_ATENDIMENTO: 'Em atendimento',
+    ENCAMINHADO_OUTRO_SERVICO: 'Encaminhado para outro serviço',
+    DESISTIU: 'Desistência registrada',
+    FINALIZADO: 'Atendimento finalizado',
+    CANCELADO: 'Registro cancelado',
+    PERMANECE_CEPSI: 'Permanece no CEPSI',
+    ENCAMINHAMENTO_EXTERNO: 'Encaminhamento externo',
+  };
+  return value ? labels[value] || value.replace(/_/g, ' ').toLocaleLowerCase('pt-BR') : 'Situação não informada';
 }
-function modalityLabel(value?: string | null): string {
-  return MODALIDADES.find((item) => item.value === value)?.label ?? value ?? '—';
+function contactResultLabel(value: string) {
+  const labels: Record<string, string> = {
+    ATENDEU: 'Contato realizado',
+    NAO_ATENDEU: 'Não atendeu',
+    RETORNAR_DEPOIS: 'Solicitou retorno',
+    DESISTIU: 'Desistiu',
+    NUMERO_INVALIDO: 'Número inválido',
+    OUTRO: 'Outro resultado',
+  };
+  return labels[value] || value.replace(/_/g, ' ');
 }
-function unwrapList(response: any): QueueEntry[] {
-  return Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
+function daysWaiting(value: string) {
+  const start = parseDate(value);
+  if (!start) return 0;
+  const today = new Date();
+  const a = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
+  const b = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  return Math.max(0, Math.floor((b - a) / 86400000));
+}
+function displayName(patient?: Patient) {
+  return patient?.nomeSocial?.trim() || patient?.nomeCompleto || 'Paciente sem nome';
+}
+function lastTriage(entry: QueueEntry) {
+  return [...(entry.triagens ?? [])].sort(
+    (a, b) => new Date(b.dataTriagem).getTime() - new Date(a.dataTriagem).getTime(),
+  )[0];
+}
+function modalityLabel(value: Modality) {
+  return MODALITIES.find((item) => item.value === value)?.label ?? value;
+}
+function unwrap<T>(body: any): T[] {
+  if (Array.isArray(body)) return body as T[];
+  if (Array.isArray(body?.data)) return body.data as T[];
+  return [];
 }
 
 export default function GestaoTriagensPage() {
-  const [tab, setTab] = useState<Tab>('PENDENTE');
   const [entries, setEntries] = useState<QueueEntry[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 100, total: 0, totalPages: 1 });
-  const [stats, setStats] = useState<Stats>({ pending: 0, completed: 0, externalReferral: 0, waitingList: 0, permanentCEPSI: 0 });
-  const [searchDraft, setSearchDraft] = useState('');
-  const [search, setSearch] = useState('');
+  const [coordinators, setCoordinators] = useState<TeamMember[]>([]);
+  const [supervisors, setSupervisors] = useState<TeamMember[]>([]);
+  const [interns, setInterns] = useState<TeamMember[]>([]);
+  const [currentUserFunctions, setCurrentUserFunctions] = useState<TeamFunction[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [modal, setModal] = useState<'create' | 'details' | null>(null);
+  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<TabKey>('pendentes');
   const [selected, setSelected] = useState<QueueEntry | null>(null);
   const [modalError, setModalError] = useState('');
-  const [form, setForm] = useState<TriageForm>({
-    dataTriagem: today(), responsavel: '', resultado: 'LISTA_ESPERA', destino: '',
-    modalidade: '', estagiario: '', supervisor: '', observacao: '',
+  const [dataTriagem, setDataTriagem] = useState(localToday());
+  const [responsavelId, setResponsavelId] = useState('');
+  const [resultado, setResultado] = useState<Outcome>('PERMANECE_CEPSI');
+  const [modalidades, setModalidades] = useState<Modality[]>([]);
+  const [alocacoes, setAlocacoes] = useState<Record<Modality, Allocation>>({
+    AVALIACAO_PSICOLOGICA: { estagiarioId: '', supervisorId: '' },
+    PSICOTERAPIA_INDIVIDUAL: { estagiarioId: '', supervisorId: '' },
+    PSICOTERAPIA_GRUPO: { estagiarioId: '', supervisorId: '' },
   });
+  const [servicoDestino, setServicoDestino] = useState('');
+  const [motivoEncaminhamento, setMotivoEncaminhamento] = useState('');
+  const [observacao, setObservacao] = useState('');
+  const [editingReferral, setEditingReferral] = useState<{ entry: QueueEntry; referral: InternalReferral } | null>(null);
+  const [assignedInternId, setAssignedInternId] = useState('');
+  const [assignedSupervisorId, setAssignedSupervisorId] = useState('');
+  const [assignmentSaving, setAssignmentSaving] = useState(false);
+  const [stageDetails, setStageDetails] = useState<QueueEntryDetails | null>(null);
+  const [stageLoading, setStageLoading] = useState(false);
+  const [stageError, setStageError] = useState('');
 
   const request = useCallback(async (path: string, init?: RequestInit) => {
     if (!API_URL) throw new Error('NEXT_PUBLIC_BACKEND_URL não foi configurada.');
@@ -136,11 +249,16 @@ export default function GestaoTriagensPage() {
     const raw = await response.text();
     let body: any = null;
     if (raw) {
-      try { body = JSON.parse(raw); }
-      catch { body = { message: raw }; }
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        throw new Error('O servidor retornou uma resposta inválida.');
+      }
     }
     if (!response.ok) {
-      const message = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+      const message = Array.isArray(body?.message)
+        ? body.message.join(', ')
+        : body?.message;
       throw new Error(message || `Erro ${response.status}`);
     }
     return body;
@@ -150,140 +268,276 @@ export default function GestaoTriagensPage() {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams({ status: tab, page: String(pagination.page), limit: '100' });
-      if (search.trim()) params.set('search', search.trim());
-      const [listResponse, statsResponse] = await Promise.all([
-        request(`/triagens?${params.toString()}`),
-        request('/triagens/estatisticas'),
+      const [queueResponse, coordinatorResponse, supervisorResponse, internResponse, sessionResponse] = await Promise.all([
+        request('/fila-espera?limit=100'),
+        request('/fila-espera/equipe?funcao=COORDENADOR'),
+        request('/fila-espera/equipe?funcao=SUPERVISOR'),
+        request('/fila-espera/equipe?funcao=ESTAGIARIO'),
+        request('/auth/me'),
       ]);
-      setEntries(unwrapList(listResponse));
-      if (listResponse?.pagination) setPagination((current) => ({ ...current, ...listResponse.pagination }));
-      setStats({
-        pending: Number(statsResponse?.pending ?? 0),
-        completed: Number(statsResponse?.completed ?? 0),
-        externalReferral: Number(statsResponse?.externalReferral ?? 0),
-        waitingList: Number(statsResponse?.waitingList ?? 0),
-        permanentCEPSI: Number(statsResponse?.permanentCEPSI ?? 0),
-      });
+      setEntries(unwrap<QueueEntry>(queueResponse));
+      setCoordinators(unwrap<TeamMember>(coordinatorResponse));
+      setSupervisors(unwrap<TeamMember>(supervisorResponse));
+      setInterns(unwrap<TeamMember>(internResponse));
+      setCurrentUserFunctions(sessionResponse?.user?.funcoes ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível carregar as triagens.');
     } finally {
       setLoading(false);
     }
-  }, [request, tab, pagination.page, search]);
+  }, [request]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    if (!success) return;
-    const timer = window.setTimeout(() => setSuccess(''), 4500);
-    return () => window.clearTimeout(timer);
-  }, [success]);
 
-  const filteredEntries = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    if (!term) return entries;
-    return entries.filter((entry) => [
-      entry.paciente?.nomeCompleto, entry.paciente?.nomeSocial, entry.paciente?.cpf,
-      entry.paciente?.telefone, entry.paciente?.telefoneCelular,
-    ].filter(Boolean).join(' ').toLowerCase().includes(term));
-  }, [entries, search]);
+  const pendingCount = entries.filter((e) => e.situacao === 'AGUARDANDO_TRIAGEM').length;
+  const internalEntries = entries.filter((e) =>
+    lastTriage(e)?.resultado === 'PERMANECE_CEPSI' && !TERMINAL.includes(e.situacao),
+  );
+  const externalEntries = entries.filter((e) =>
+    lastTriage(e)?.resultado === 'ENCAMINHAMENTO_EXTERNO' || e.situacao === 'ENCAMINHADO_OUTRO_SERVICO',
+  );
+  const waitingSlots = internalEntries.reduce((total, entry) =>
+    total + (entry.triagens ?? []).flatMap((triage) => triage.encaminhamentos ?? [])
+      .filter((referral) => referral.situacao === 'AGUARDANDO_VAGA').length, 0);
 
-  function openCreate(entry: QueueEntry) {
-    setSelected(entry);
-    setForm({
-      dataTriagem: today(), responsavel: '', resultado: 'LISTA_ESPERA', destino: '',
-      modalidade: '', estagiario: '', supervisor: '', observacao: '',
-    });
-    setModalError('');
-    setModal('create');
+  function openAssignment(entry: QueueEntry, referral: InternalReferral) {
+    setEditingReferral({ entry, referral });
+    setAssignedInternId(String(referral.estagiario?.id ?? referral.estagiarioId ?? ''));
+    setAssignedSupervisorId(String(referral.supervisor?.id ?? referral.supervisorId ?? ''));
   }
 
-  async function openDetails(entry: QueueEntry) {
+  async function openStage(entry: QueueEntry) {
+    setStageDetails(null);
+    setStageError('');
+    setStageLoading(true);
+    try {
+      // A listagem traz apenas um resumo; esta rota retorna o histórico completo.
+      const response = await request(`/fila-espera/${encodeURIComponent(entry.id)}`);
+      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+    } catch (e) {
+      setStageError(e instanceof Error ? e.message : 'Não foi possível carregar o andamento deste paciente.');
+    } finally {
+      setStageLoading(false);
+    }
+  }
+
+  function closeStage() {
+    if (stageLoading) return;
+    setStageDetails(null);
+    setStageError('');
+  }
+
+  function closeAssignment() {
+    if (!assignmentSaving) setEditingReferral(null);
+  }
+
+  async function saveAssignment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingReferral) return;
+    if (Boolean(assignedInternId) !== Boolean(assignedSupervisorId)) {
+      setError('Selecione estagiário e supervisor juntos, ou limpe os dois campos.');
+      return;
+    }
+    try {
+      setAssignmentSaving(true);
+      await request(`/fila-espera/encaminhamentos/${encodeURIComponent(editingReferral.referral.id)}/equipe`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          estagiarioId: assignedInternId ? Number(assignedInternId) : null,
+          supervisorId: assignedSupervisorId ? Number(assignedSupervisorId) : null,
+        }),
+      });
+      setEditingReferral(null);
+      setSuccess('Equipe do encaminhamento atualizada.');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível atualizar a equipe.');
+    } finally {
+      setAssignmentSaving(false);
+    }
+  }
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase('pt-BR');
+    return entries.filter((entry) => {
+      const triage = lastTriage(entry);
+      const patientText = [
+        entry.paciente?.nomeCompleto,
+        entry.paciente?.nomeSocial,
+        entry.paciente?.cpf,
+        entry.paciente?.telefoneCelular,
+        entry.paciente?.telefone,
+      ].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR');
+      const matchesSearch = !term || patientText.includes(term);
+      const matchesTab = tab === 'pendentes'
+        ? entry.situacao === 'AGUARDANDO_TRIAGEM'
+        : tab === 'cepsi'
+          ? triage?.resultado === 'PERMANECE_CEPSI' && !TERMINAL.includes(entry.situacao)
+          : tab === 'externos'
+            ? triage?.resultado === 'ENCAMINHAMENTO_EXTERNO' || entry.situacao === 'ENCAMINHADO_OUTRO_SERVICO'
+            : TERMINAL.includes(entry.situacao) && entry.situacao !== 'ENCAMINHADO_OUTRO_SERVICO';
+      return matchesSearch && matchesTab;
+    });
+  }, [entries, search, tab]);
+
+  const stageTimeline = useMemo<StageTimelineEvent[]>(() => {
+    if (!stageDetails) return [];
+
+    const entryEvent: StageTimelineEvent = {
+      id: `entrada-${stageDetails.id}`,
+      date: stageDetails.dataEntrada,
+      title: 'Paciente incluído na fila de espera',
+      description: 'Cadastro da entrada na fila para acompanhamento pelo CEPSI.',
+      category: 'entrada',
+    };
+
+    // A triagem é exibida a partir do registro clínico completo; remove-se
+    // o evento-resumo correspondente do histórico para não duplicar a etapa.
+    const historyEvents: StageTimelineEvent[] = (stageDetails.historico ?? [])
+      .filter((item) => !['ENTRADA', 'TRIAGEM'].includes(item.campo || ''))
+      .map((item) => {
+        const title = item.campo === 'EQUIPE'
+          ? 'Equipe do encaminhamento atualizada'
+          : item.campo === 'ACOMPANHAMENTO'
+            ? 'Acompanhamento atualizado'
+            : item.campo === 'SITUACAO'
+              ? `Situação alterada: ${situationLabel(item.valorNovo || item.situacao)}`
+              : 'Movimentação registrada';
+        const values = item.valorAnterior || item.valorNovo
+          ? `Anterior: ${item.valorAnterior || '—'} · Atual: ${item.valorNovo || '—'}`
+          : null;
+        return {
+          id: `historico-${item.id}`,
+          date: item.createdAt,
+          title,
+          description: item.motivo || values,
+          author: item.autorNome,
+          category: 'historico' as const,
+        };
+      });
+
+    const triageEvents: StageTimelineEvent[] = (stageDetails.triagens ?? []).map((triage) => ({
+      id: `triagem-${triage.id}`,
+      date: triage.dataTriagem,
+      title: triage.resultado === 'PERMANECE_CEPSI'
+        ? 'Triagem concluída — permanece no CEPSI'
+        : 'Triagem concluída — encaminhamento externo',
+      description: triage.resultado === 'ENCAMINHAMENTO_EXTERNO'
+        ? `Destino: ${triage.servicoDestino || 'Não informado'}. ${triage.motivoEncaminhamento || ''}`.trim()
+        : `Modalidades: ${(triage.encaminhamentos ?? []).map((referral) => modalityLabel(referral.modalidade)).join(', ') || 'Não informadas'}.`,
+      author: triage.responsavelNome,
+      category: 'triagem' as const,
+    }));
+
+    const contactEvents: StageTimelineEvent[] = (stageDetails.tentativas ?? []).map((attempt) => ({
+      id: `contato-${attempt.id}`,
+      date: attempt.dataContato,
+      title: `Tentativa de contato: ${contactResultLabel(attempt.resultado)}`,
+      description: attempt.observacao || (attempt.proximoContatoEm ? `Próximo contato previsto para ${dateBR(attempt.proximoContatoEm)}.` : null),
+      category: 'contato' as const,
+    }));
+
+    return [entryEvent, ...historyEvents, ...triageEvents, ...contactEvents]
+      .filter((event) => Boolean(parseDate(event.date)))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  }, [stageDetails]);
+
+  function openTriage(entry: QueueEntry) {
     setSelected(entry);
     setModalError('');
-    setModal('details');
-    try {
-      const details = await request(`/triagens/${encodeURIComponent(entry.id)}`);
-      setSelected(details as QueueEntry);
-    } catch (e) {
-      setModal(null);
-      setSelected(null);
-      setError(e instanceof Error ? e.message : 'Não foi possível carregar o histórico da triagem.');
-    }
+    setDataTriagem(localToday());
+    setResponsavelId('');
+    setResultado('PERMANECE_CEPSI');
+    setModalidades([]);
+    setAlocacoes({
+      AVALIACAO_PSICOLOGICA: { estagiarioId: '', supervisorId: '' },
+      PSICOTERAPIA_INDIVIDUAL: { estagiarioId: '', supervisorId: '' },
+      PSICOTERAPIA_GRUPO: { estagiarioId: '', supervisorId: '' },
+    });
+    setServicoDestino('');
+    setMotivoEncaminhamento('');
+    setObservacao('');
   }
 
   function closeModal() {
     if (saving) return;
-    setModal(null);
     setSelected(null);
     setModalError('');
   }
 
-  async function submitTriage(event: FormEvent<HTMLFormElement>) {
+  function toggleModality(value: Modality) {
+    setModalidades((current) => current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value]);
+  }
+
+  function updateAllocation(modality: Modality, field: keyof Allocation, value: string) {
+    setAlocacoes((current) => ({
+      ...current,
+      [modality]: { ...current[modality], [field]: value },
+    }));
+  }
+
+  async function saveTriage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
     setModalError('');
 
-    if (!form.responsavel.trim()) {
-      setModalError('Informe o profissional responsável pela triagem.');
+    if (!responsavelId) {
+      setModalError('Selecione o coordenador ou supervisor responsável pela triagem.');
       return;
     }
-    if (form.resultado === 'ENCAMINHAMENTO_EXTERNO' && !form.destino.trim()) {
-      setModalError('Informe para qual serviço a pessoa será encaminhada.');
+    if (resultado === 'PERMANECE_CEPSI' && modalidades.length === 0) {
+      setModalError('Selecione pelo menos uma modalidade para permanência no CEPSI.');
       return;
     }
-    if (form.resultado === 'PERMANENCIA_CEPSI' && (!form.modalidade || !form.estagiario.trim() || !form.supervisor.trim())) {
-      setModalError('Para permanência no CEPSI, informe a modalidade, o(a) estagiário(a) e o(a) supervisor(a).');
+    if (resultado === 'ENCAMINHAMENTO_EXTERNO' && !servicoDestino.trim()) {
+      setModalError('Informe o serviço de destino.');
       return;
     }
-    const dataTriagem = toApiDate(form.dataTriagem);
-    if (!dataTriagem) {
-      setModalError('Informe uma data de triagem válida.');
+    if (resultado === 'ENCAMINHAMENTO_EXTERNO' && !motivoEncaminhamento.trim()) {
+      setModalError('Informe o motivo do encaminhamento.');
       return;
     }
+
+    for (const modality of modalidades) {
+      const allocation = alocacoes[modality];
+      if (Boolean(allocation.estagiarioId) !== Boolean(allocation.supervisorId)) {
+        setModalError(`Na modalidade "${modalityLabel(modality)}", selecione estagiário e supervisor juntos ou deixe ambos sem designação.`);
+        return;
+      }
+    }
+
+    const payload = {
+      dataTriagem: toApiDate(dataTriagem),
+      responsavelId: Number(responsavelId),
+      resultado,
+      servicoDestino: resultado === 'ENCAMINHAMENTO_EXTERNO' ? servicoDestino.trim() : undefined,
+      motivoEncaminhamento: resultado === 'ENCAMINHAMENTO_EXTERNO' ? motivoEncaminhamento.trim() : undefined,
+      observacao: observacao.trim() || undefined,
+      encaminhamentos: resultado === 'PERMANECE_CEPSI'
+        ? modalidades.map((modalidade) => ({
+            modalidade,
+            estagiarioId: alocacoes[modalidade].estagiarioId
+              ? Number(alocacoes[modalidade].estagiarioId)
+              : undefined,
+            supervisorId: alocacoes[modalidade].supervisorId
+              ? Number(alocacoes[modalidade].supervisorId)
+              : undefined,
+          }))
+        : [],
+    };
 
     try {
       setSaving(true);
-      await request(`/triagens/${encodeURIComponent(selected.id)}`, {
-        method: 'POST',
-        body: JSON.stringify({
-          dataTriagem,
-          responsavel: form.responsavel.trim(),
-          resultado: form.resultado,
-          destino: form.resultado === 'ENCAMINHAMENTO_EXTERNO' ? form.destino.trim() : undefined,
-          modalidade: form.resultado === 'PERMANENCIA_CEPSI' ? form.modalidade : undefined,
-          estagiario: form.estagiario.trim() || undefined,
-          supervisor: form.supervisor.trim() || undefined,
-          observacao: form.observacao.trim() || undefined,
-        }),
+      await request(`/fila-espera/${encodeURIComponent(selected.id)}/triagem`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
       });
-      setModal(null);
       setSelected(null);
-      setTab('PENDENTE');
-      setSearch('');
-      setSearchDraft('');
-      setPagination((current) => ({ ...current, page: 1 }));
-
-      // Reconsulta explicitamente a lista pendente mesmo quando a aba já estava ativa.
-      try {
-        const [pendingResponse, statsResponse] = await Promise.all([
-          request('/triagens?status=PENDENTE&page=1&limit=100'),
-          request('/triagens/estatisticas'),
-        ]);
-        setEntries(unwrapList(pendingResponse));
-        if (pendingResponse?.pagination) setPagination((current) => ({ ...current, ...pendingResponse.pagination }));
-        setStats({
-          pending: Number(statsResponse?.pending ?? 0),
-          completed: Number(statsResponse?.completed ?? 0),
-          externalReferral: Number(statsResponse?.externalReferral ?? 0),
-          waitingList: Number(statsResponse?.waitingList ?? 0),
-          permanentCEPSI: Number(statsResponse?.permanentCEPSI ?? 0),
-        });
-        setSuccess('Triagem registrada. A fila foi atualizada automaticamente.');
-      } catch (refreshError) {
-        setSuccess('Triagem registrada, mas a lista não foi atualizada. Use o botão Atualizar.');
-        setError(refreshError instanceof Error ? refreshError.message : 'Falha ao atualizar a lista de triagens.');
-      }
+      setSuccess('Triagem registrada. O paciente foi encaminhado para a próxima etapa.');
+      await load();
+      setTab(resultado === 'PERMANECE_CEPSI' ? 'cepsi' : 'externos');
     } catch (e) {
       setModalError(e instanceof Error ? e.message : 'Não foi possível registrar a triagem.');
     } finally {
@@ -291,121 +545,330 @@ export default function GestaoTriagensPage() {
     }
   }
 
-  const input = 'mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-sky-600 focus:ring-2 focus:ring-sky-100 disabled:bg-slate-100';
+  const input = 'mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-sky-600 focus:ring-2 focus:ring-sky-100';
   const button = 'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50';
-  const latestTriage = (entry: QueueEntry) => [...(entry.triagens ?? [])].sort((a, b) => new Date(b.dataTriagem).getTime() - new Date(a.dataTriagem).getTime())[0];
+  const responsableOptions = Array.from(
+    new Map([...coordinators, ...supervisors].map((person) => [person.id, person])).values(),
+  );
+  const canManageTeam = currentUserFunctions.includes('COORDENADOR');
+  const responsibleFunctionsLabel = (person: TeamMember) =>
+    [
+      person.funcoes.includes('COORDENADOR') ? 'Coordenador' : null,
+      person.funcoes.includes('SUPERVISOR') ? 'Supervisor' : null,
+    ].filter(Boolean).join(' / ');
+
+  const tabs: { key: TabKey; label: string; count: number }[] = [
+    { key: 'pendentes', label: 'Aguardando triagem', count: pendingCount },
+    { key: 'cepsi', label: 'Permanência no CEPSI', count: internalEntries.length },
+    { key: 'externos', label: 'Encaminhados', count: externalEntries.length },
+    { key: 'historico', label: 'Histórico encerrado', count: entries.filter((e) => TERMINAL.includes(e.situacao) && e.situacao !== 'ENCAMINHADO_OUTRO_SERVICO').length },
+  ];
 
   return (
     <main className="min-h-full w-full bg-slate-50 p-3 md:p-6">
       <div className="mx-auto w-full max-w-[1500px] space-y-5">
         <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">Gestão de atendimento</p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900">Gestão de triagens</h1>
-            <p className="mt-1 text-sm text-slate-500">Organize as triagens pendentes, registre os resultados e acompanhe os encaminhamentos.</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-sky-700">Gestão de atendimento</p>
+            <h1 className="mt-1 text-2xl font-bold text-slate-900">Gestão das triagens</h1>
+            <p className="mt-1 text-sm text-slate-500">Registre a avaliação, a decisão e o encaminhamento de cada paciente.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href="/filaEspera" className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}><ArrowLeft size={16} /> Voltar à fila</Link>
-            <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar</button>
-          </div>
+          <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
+          </button>
         </header>
 
-        {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span><button type="button" onClick={() => setError('')} className="ml-auto" aria-label="Fechar erro"><X size={16} /></button></div>}
-        {success && <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><Check size={17} /><span>{success}</span><button type="button" onClick={() => setSuccess('')} className="ml-auto" aria-label="Fechar confirmação"><X size={16} /></button></div>}
+        {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" />{error}</div>}
+        {success && <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 size={17} />{success}<button type="button" className="ml-auto" onClick={() => setSuccess('')} aria-label="Fechar mensagem"><X size={16} /></button></div>}
 
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {[
-            { title: 'Aguardando triagem', value: stats.pending, icon: Users, color: 'text-amber-700' },
-            { title: 'Triagens realizadas', value: stats.completed, icon: CheckCircle2, color: 'text-emerald-700' },
-            { title: 'Encaminhamentos externos', value: stats.externalReferral, icon: ExternalLink, color: 'text-indigo-700' },
-            { title: 'Permanência no CEPSI', value: stats.permanentCEPSI, icon: ClipboardCheck, color: 'text-sky-700' },
-          { title: 'Na lista de espera', value: stats.waitingList, icon: Users, color: 'text-indigo-700' },
-          ].map((card) => <div key={card.title} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500">{card.title}<card.icon size={18} className={card.color} /></div><p className="mt-2 text-2xl font-bold text-slate-900">{card.value}</p></div>)}
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500">Aguardando triagem<ClipboardCheck size={18} className="text-amber-700" /></div><p className="mt-2 text-2xl font-bold text-slate-900">{pendingCount}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500">Permanência no CEPSI<Users size={18} className="text-sky-700" /></div><p className="mt-2 text-2xl font-bold text-slate-900">{internalEntries.length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500">Aguardando vaga<Clock3 size={18} className="text-orange-700" /></div><p className="mt-2 text-2xl font-bold text-slate-900">{waitingSlots}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500">Encaminhados<ArrowUpRight size={18} className="text-indigo-700" /></div><p className="mt-2 text-2xl font-bold text-slate-900">{externalEntries.length}</p></div>
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center lg:justify-between">
-            <div><h2 className="font-semibold text-slate-900">Registros de triagem</h2><p className="text-xs text-slate-500">{pagination.total} registro(s) nesta categoria</p></div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="flex rounded-lg border border-slate-200 p-1">
-                <button type="button" onClick={() => { setTab('PENDENTE'); setPagination((current) => ({ ...current, page: 1 })); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${tab === 'PENDENTE' ? 'bg-amber-50 text-amber-800' : 'text-slate-600 hover:bg-slate-50'}`}>Pendentes</button>
-                <button type="button" onClick={() => { setTab('REALIZADA'); setPagination((current) => ({ ...current, page: 1 })); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${tab === 'REALIZADA' ? 'bg-emerald-50 text-emerald-800' : 'text-slate-600 hover:bg-slate-50'}`}>Realizadas</button>
-              </div>
-              <form onSubmit={(event) => { event.preventDefault(); setSearch(searchDraft); setPagination((current) => ({ ...current, page: 1 })); }} className="flex gap-2">
-                <div className="relative"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input className={`${input} mt-0 min-w-[220px] pl-9`} placeholder="Buscar paciente, CPF ou telefone" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} /></div>
-                <button className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>Buscar</button>
-              </form>
+          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <h2 className="font-semibold text-slate-900">Fluxo de triagem</h2>
+              <p className="text-xs text-slate-500">A triagem é registrada uma vez e a decisão move o paciente para a etapa correspondente.</p>
             </div>
+            <div className="relative w-full xl:max-w-sm">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input className={`${input} mt-0 pl-9`} placeholder="Buscar paciente, CPF ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-4 pt-2">
+            {tabs.map((item) => (
+              <button key={item.key} type="button" onClick={() => setTab(item.key)} className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition ${tab === item.key ? 'border-sky-700 text-sky-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                {item.label} <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{item.count}</span>
+              </button>
+            ))}
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1050px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
-                <th className="px-4 py-3">Paciente</th><th className="px-4 py-3">Entrada na fila</th><th className="px-4 py-3">Tempo de espera</th><th className="px-4 py-3">Situação</th>
-                {tab === 'REALIZADA' && <><th className="px-4 py-3">Data da triagem</th><th className="px-4 py-3">Resultado</th><th className="px-4 py-3">Responsável</th></>}
-                <th className="px-4 py-3 text-right">Ação</th>
-              </tr></thead>
+            <table className="w-full min-w-[920px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Paciente</th>
+                  <th className="px-4 py-3 font-semibold">Entrada na fila</th>
+                  <th className="px-4 py-3 font-semibold">Tempo de espera</th>
+                  <th className="px-4 py-3 font-semibold">Situação / decisão</th>
+                  <th className="px-4 py-3 font-semibold">Modalidade</th>
+                  <th className="px-4 py-3 text-right font-semibold">Ação</th>
+                </tr>
+              </thead>
               <tbody className="divide-y divide-slate-100">
-                {loading ? <tr><td colSpan={tab === 'REALIZADA' ? 8 : 5} className="px-4 py-12 text-center text-slate-500">Carregando triagens...</td></tr>
-                  : !filteredEntries.length ? <tr><td colSpan={tab === 'REALIZADA' ? 8 : 5} className="px-4 py-12 text-center text-slate-500">{tab === 'PENDENTE' ? 'Não há pacientes aguardando triagem.' : 'Nenhuma triagem realizada encontrada.'}</td></tr>
-                    : filteredEntries.map((entry) => {
-                      const triage = latestTriage(entry);
-                      return <tr key={entry.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3"><p className="font-semibold text-slate-800">{entry.paciente?.nomeSocial || entry.paciente?.nomeCompleto || 'Paciente'}</p><p className="text-xs text-slate-400">{entry.paciente?.cpf || 'CPF não informado'} · {entry.paciente?.telefoneCelular || entry.paciente?.telefone || 'Sem telefone'}</p></td>
-                        <td className="px-4 py-3 text-slate-600">{dateBR(entry.dataEntrada)}</td>
-                        <td className="px-4 py-3 font-semibold text-slate-800">{daysWaiting(entry.dataEntrada)} dia(s)</td>
-                        <td className="px-4 py-3"><span className="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800">{entry.situacao === 'AGUARDANDO_VAGA' ? 'Aguardando vaga' : entry.situacao === 'ENCAMINHADO_OUTRO_SERVICO' ? 'Encaminhado' : 'Aguardando triagem'}</span></td>
-                        {tab === 'REALIZADA' && <><td className="px-4 py-3 text-slate-600">{dateBR(triage?.dataTriagem || entry.triagemEm)}</td><td className="px-4 py-3 text-slate-600">{resultLabel(triage?.resultado)}</td><td className="px-4 py-3 text-slate-600">{triage?.responsavel || entry.triagemResponsavel || '—'}</td></>}
-                        <td className="px-4 py-3"><div className="flex justify-end">{tab === 'PENDENTE' ? <button type="button" onClick={() => openCreate(entry)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}><ClipboardCheck size={16} /> Registrar triagem</button> : <button type="button" onClick={() => void openDetails(entry)} className={`${button} border border-slate-200 text-slate-700 hover:bg-slate-50`}><History size={16} /> Ver triagem</button>}</div></td>
-                      </tr>;
-                    })}
+                {loading ? (
+                  <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">Carregando triagens...</td></tr>
+                ) : filtered.length === 0 ? (
+                  <tr><td colSpan={6} className="px-4 py-12 text-center"><ClipboardCheck size={30} className="mx-auto mb-2 text-slate-300" /><p className="font-medium text-slate-600">Nenhum registro nesta etapa</p><p className="mt-1 text-xs text-slate-400">Quando houver pacientes nesta etapa, eles aparecerão aqui.</p></td></tr>
+                ) : filtered.map((entry) => {
+                  const triage = lastTriage(entry);
+                  const modalities = triage?.encaminhamentos?.map((item) => modalityLabel(item.modalidade)).join(', ');
+                  return (
+                    <tr key={entry.id} className="transition hover:bg-slate-50/70">
+                      <td className="px-4 py-3"><p className="font-semibold text-slate-800">{displayName(entry.paciente)}</p><p className="text-xs text-slate-400">{entry.paciente?.cpf || 'CPF não informado'} · {entry.paciente?.telefoneCelular || entry.paciente?.telefone || 'Sem telefone'}</p></td>
+                      <td className="px-4 py-3 text-slate-600">{dateBR(entry.dataEntrada)}</td>
+                      <td className="px-4 py-3"><span className={`font-semibold ${daysWaiting(entry.dataEntrada) >= 30 ? 'text-orange-700' : 'text-slate-800'}`}>{daysWaiting(entry.dataEntrada)} dia(s)</span></td>
+                      <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${!triage ? 'bg-amber-50 text-amber-800' : triage.resultado === 'PERMANECE_CEPSI' ? 'bg-sky-50 text-sky-800' : 'bg-indigo-50 text-indigo-800'}`}>{!triage ? 'Aguardando triagem' : triage.resultado === 'PERMANECE_CEPSI' ? 'Permanência no CEPSI' : 'Encaminhado'}</span><p className="mt-1 text-xs text-slate-500">{triage ? `Triagem em ${dateBR(triage.dataTriagem)}` : 'Ainda não avaliado'}</p></td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {triage?.encaminhamentos?.length ? (
+                          <div className="space-y-2">
+                            {triage.encaminhamentos.map((referral) => {
+                              const canEditTeam =
+                                ['AGUARDANDO_VAGA', 'AGUARDANDO_ATENDIMENTO'].includes(referral.situacao) &&
+                                !TERMINAL.includes(entry.situacao);
+                              return (
+                              <div key={referral.id} className="rounded-lg bg-slate-50 p-2">
+                                <p className="font-medium text-slate-700">{modalityLabel(referral.modalidade)}</p>
+                                <p className="mt-0.5 text-xs text-slate-500">
+                                  {referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'Estagiário a definir'}
+                                  {' · '}
+                                  {referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'Supervisor a definir'}
+                                </p>
+                                <span className="mt-1 inline-block text-[11px] text-slate-500">
+                                  {referral.situacao === 'AGUARDANDO_VAGA' ? 'Aguardando equipe/vaga' : referral.situacao === 'AGUARDANDO_ATENDIMENTO' ? 'Equipe designada' : referral.situacao}
+                                </span>
+                                {canEditTeam && canManageTeam ? (
+                                  <button type="button" onClick={() => openAssignment(entry, referral)} className="mt-1 block text-xs font-semibold text-sky-700 hover:text-sky-900">
+                                    {referral.estagiario?.id && referral.supervisor?.id ? 'Alterar equipe' : 'Designar equipe'}
+                                  </button>
+                                ) : canEditTeam ? (
+                                  <p className="mt-1 text-[11px] text-slate-400">Somente a coordenação pode alterar a equipe</p>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-slate-400">Designação bloqueada nesta etapa</p>
+                                )}
+                              </div>
+                              );
+                            })}
+                          </div>
+                        ) : modalities || triage?.servicoDestino || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right">{entry.situacao === 'AGUARDANDO_TRIAGEM' ? <button type="button" onClick={() => openTriage(entry)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}><ClipboardCheck size={15} /> Realizar triagem</button> : <button type="button" onClick={() => void openStage(entry)} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}><ChevronRight size={15} /> Ver etapa</button>}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500"><span>Página {pagination.page} de {Math.max(1, pagination.totalPages)}</span><div className="flex gap-2"><button type="button" disabled={pagination.page <= 1 || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))} className={`${button} border border-slate-200`}><ChevronLeft size={16} /> Anterior</button><button type="button" disabled={pagination.page >= pagination.totalPages || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))} className={`${button} border border-slate-200`}>Próxima <ChevronRight size={16} /></button></div></div>
         </section>
 
-        <p className="text-xs text-slate-500">A fila de espera continua controlando a entrada e o tempo de espera. O resultado da triagem atualiza a situação da fila conforme o encaminhamento registrado.</p>
+        <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-4 text-sm text-sky-900">
+          <div className="flex items-start gap-2"><CalendarDays size={18} className="mt-0.5 shrink-0" /><p><strong>Regra do fluxo:</strong> a triagem define o destino do paciente. A permanência no CEPSI gera encaminhamentos internos por modalidade; a agenda será responsável por transformar a espera em atendimento agendado/em andamento.</p></div>
+        </div>
       </div>
 
-      {modal === 'create' && selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3">
-          <form onSubmit={submitTriage} className="max-h-[94vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">Registrar triagem</h2><p className="text-sm text-slate-500">{selected.paciente?.nomeSocial || selected.paciente?.nomeCompleto} · Entrada em {dateBR(selected.dataEntrada)}</p></div><button type="button" onClick={closeModal} disabled={saving} aria-label="Fechar" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X /></button></div>
-            {modalError && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} /><span>{modalError}</span></div>}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-semibold">Data da triagem *<input type="date" required max={today()} className={input} value={form.dataTriagem} onChange={(event) => setForm((current) => ({ ...current, dataTriagem: event.target.value }))} /></label>
-              <label className="block text-sm font-semibold">Profissional responsável *<input required maxLength={160} className={input} value={form.responsavel} onChange={(event) => setForm((current) => ({ ...current, responsavel: event.target.value }))} placeholder="Nome do profissional" /></label>
+      {(stageLoading || stageError || stageDetails) && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-3 md:p-6"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) closeStage(); }}
+        >
+          <section className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="stage-title">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 md:px-6">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-sky-700">Acompanhamento do fluxo</p>
+                <h2 id="stage-title" className="mt-1 text-xl font-bold text-slate-900">{stageDetails ? displayName(stageDetails.paciente) : stageError ? 'Não foi possível carregar a etapa' : 'Carregando etapa...'}</h2>
+                {stageDetails && <p className="mt-1 text-xs text-slate-500">Entrada em {dateBR(stageDetails.dataEntrada)} · {daysWaiting(stageDetails.dataEntrada)} dia(s) na fila</p>}
+              </div>
+              <button type="button" onClick={closeStage} disabled={stageLoading} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Fechar acompanhamento"><X size={20} /></button>
             </div>
-            <label className="block text-sm font-semibold">Resultado da triagem *<select required className={input} value={form.resultado} onChange={(event) => setForm((current) => ({ ...current, resultado: event.target.value, destino: '', modalidade: '' }))}>{RESULTADOS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-            {form.resultado === 'ENCAMINHAMENTO_EXTERNO' && <label className="block text-sm font-semibold">Serviço para encaminhamento *<input required maxLength={200} className={input} value={form.destino} onChange={(event) => setForm((current) => ({ ...current, destino: event.target.value }))} placeholder="Nome do serviço ou instituição" /></label>}
-            {form.resultado === 'PERMANENCIA_CEPSI' && <>
-              <label className="block text-sm font-semibold">Modalidade de atendimento no CEPSI *<select required className={input} value={form.modalidade} onChange={(event) => setForm((current) => ({ ...current, modalidade: event.target.value }))}><option value="">Selecione a modalidade</option>{MODALIDADES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-              <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-semibold">Estagiário(a) designado(a) *<input required maxLength={160} className={input} value={form.estagiario} onChange={(event) => setForm((current) => ({ ...current, estagiario: event.target.value }))} placeholder="Nome do(a) estagiário(a)" /></label><label className="block text-sm font-semibold">Supervisor(a) designado(a) *<input required maxLength={160} className={input} value={form.supervisor} onChange={(event) => setForm((current) => ({ ...current, supervisor: event.target.value }))} placeholder="Nome do(a) supervisor(a)" /></label></div>
-            </>}
-            <label className="block text-sm font-semibold">Observações da triagem<textarea rows={4} maxLength={4000} className={input} value={form.observacao} onChange={(event) => setForm((current) => ({ ...current, observacao: event.target.value }))} placeholder="Registre informações administrativas relevantes para o encaminhamento" /></label>
-            {form.resultado === 'ENCAMINHAMENTO_EXTERNO' && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Ao confirmar, a entrada será encerrada na fila com a situação “Encaminhado a outro serviço”.</p>}
-            {(form.resultado === 'LISTA_ESPERA' || form.resultado === 'PERMANENCIA_CEPSI') && <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-sm text-sky-800">Ao confirmar, a triagem será concluída e o paciente ficará aguardando vaga para a próxima etapa.</p>}
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" onClick={closeModal} disabled={saving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button><button disabled={saving} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{saving ? 'Salvando...' : 'Concluir triagem'}</button></div>
+
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 md:p-6">
+              {stageLoading && <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-600"><RefreshCw size={18} className="animate-spin" /> Carregando histórico e etapas do paciente...</div>}
+              {stageError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{stageError}</div>}
+
+              {stageDetails && (
+                <>
+                  <section className="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Etapa atual</p>
+                    <p className="mt-1 text-lg font-bold text-slate-900">{situationLabel(stageDetails.situacao)}</p>
+                    {stageDetails.motivoSaida && <p className="mt-2 text-sm text-slate-700">Motivo do encerramento: {stageDetails.motivoSaida}</p>}
+                    {stageDetails.proximoContatoEm && <p className="mt-2 text-sm text-slate-700">Próximo contato previsto: {dateBR(stageDetails.proximoContatoEm)}</p>}
+                  </section>
+
+                  {(stageDetails.triagens ?? []).some((triage) => triage.encaminhamentos?.length) && (
+                    <section className="space-y-3">
+                      <div><h3 className="font-semibold text-slate-900">Encaminhamentos do CEPSI</h3><p className="mt-1 text-xs text-slate-500">Modalidades, equipe designada e situação registrada.</p></div>
+                      {(stageDetails.triagens ?? []).flatMap((triage) => triage.encaminhamentos ?? []).map((referral) => (
+                        <div key={referral.id} className="rounded-xl border border-slate-200 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-slate-800">{modalityLabel(referral.modalidade)}</p>
+                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{situationLabel(referral.situacao)}</span>
+                          </div>
+                          <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+                            <p className="text-slate-600">Estagiário: <strong className="font-semibold text-slate-800">{referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'A definir'}</strong></p>
+                            <p className="text-slate-600">Supervisor: <strong className="font-semibold text-slate-800">{referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'A definir'}</strong></p>
+                          </div>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+
+                  {(stageDetails.triagens ?? []).some((triage) => triage.resultado === 'ENCAMINHAMENTO_EXTERNO') && (
+                    <section className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4">
+                      <h3 className="font-semibold text-slate-900">Encaminhamento externo</h3>
+                      {(stageDetails.triagens ?? []).filter((triage) => triage.resultado === 'ENCAMINHAMENTO_EXTERNO').map((triage) => (
+                        <div key={triage.id} className="mt-2 space-y-1 text-sm text-slate-700">
+                          <p><strong>Serviço:</strong> {triage.servicoDestino || 'Não informado'}</p>
+                          <p><strong>Motivo:</strong> {triage.motivoEncaminhamento || 'Não informado'}</p>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+
+                  <section>
+                    <h3 className="mb-3 font-semibold text-slate-900">Histórico de etapas</h3>
+                    {stageTimeline.length === 0 ? (
+                      <p className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">Não há movimentações registradas para esta entrada.</p>
+                    ) : (
+                      <ol className="space-y-0">
+                        {stageTimeline.map((event, index) => (
+                          <li key={event.id} className="relative flex gap-3 pb-5 last:pb-0">
+                            {index < stageTimeline.length - 1 && <span aria-hidden="true" className="absolute left-[9px] top-5 h-[calc(100%-12px)] w-px bg-slate-200" />}
+                            <span className={`relative mt-1 h-[19px] w-[19px] shrink-0 rounded-full border-2 ${event.category === 'triagem' ? 'border-sky-600 bg-sky-100' : event.category === 'contato' ? 'border-amber-500 bg-amber-100' : 'border-slate-400 bg-white'}`} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                <p className="text-sm font-semibold text-slate-800">{event.title}</p>
+                                <time className="text-xs text-slate-500">{dateTimeBR(event.date)}</time>
+                              </div>
+                              {event.description && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{event.description}</p>}
+                              {event.author && <p className="mt-1 text-xs text-slate-500">Responsável: {event.author}</p>}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+                </>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 px-5 py-4">
+              <button type="button" onClick={closeStage} disabled={stageLoading} className={`${button} border border-slate-200 text-slate-700 hover:bg-slate-50`}>Fechar</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {editingReferral && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-3 md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) closeAssignment(); }}>
+          <form onSubmit={saveAssignment} className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-5 shadow-2xl md:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-sky-700">Equipe do CEPSI</p>
+                <h2 className="mt-1 text-lg font-bold text-slate-900">Designar equipe</h2>
+                <p className="mt-1 text-sm text-slate-500">{displayName(editingReferral.entry.paciente)} · {modalityLabel(editingReferral.referral.modalidade)}</p>
+              </div>
+              <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={19} /></button>
+            </div>
+            <label className="block text-sm font-semibold text-slate-700">Estagiário<select className={input} value={assignedInternId} onChange={(e) => setAssignedInternId(e.target.value)}><option value="">A definir / aguardando vaga</option>{interns.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+            <label className="block text-sm font-semibold text-slate-700">Supervisor<select className={input} value={assignedSupervisorId} onChange={(e) => setAssignedSupervisorId(e.target.value)}><option value="">A definir / aguardando vaga</option>{supervisors.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Para deixar a modalidade aguardando equipe, mantenha os dois campos vazios. A designação exige estagiário e supervisor.</p>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button>
+              <button type="submit" disabled={assignmentSaving || Boolean(assignedInternId) !== Boolean(assignedSupervisorId)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{assignmentSaving ? 'Salvando...' : 'Salvar equipe'}</button>
+            </div>
           </form>
         </div>
       )}
 
-      {modal === 'details' && selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3"><section role="dialog" aria-modal="true" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-          <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">Histórico de triagens</h2><p className="text-sm text-slate-500">{selected.paciente?.nomeSocial || selected.paciente?.nomeCompleto}</p></div><button type="button" onClick={closeModal} aria-label="Fechar histórico" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X /></button></div>
-          {!selected.triagens?.length ? (
-            selected.passouTriagem && selected.triagemEm ? (
-              <article className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-semibold text-amber-900">Triagem registrada antes do novo módulo</p>
-                <p className="mt-1 text-sm text-amber-800">{dateBR(selected.triagemEm)} · {selected.triagemResponsavel || 'Responsável não informado'}</p>
-                {selected.triagemObservacao && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{selected.triagemObservacao}</p>}
-                <p className="mt-2 text-xs text-amber-800">O registro antigo não possui os campos de resultado e encaminhamento da nova gestão de triagens.</p>
-              </article>
-            ) : <p className="mt-4 rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">Nenhum registro de triagem foi encontrado.</p>
-          ) : <div className="mt-4 space-y-3">{selected.triagens.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-slate-900">{dateBR(item.dataTriagem)} · {resultLabel(item.resultado)}</p><span className="text-xs text-slate-500">{item.responsavel}</span></div>{item.destino && <p className="mt-2 text-sm text-slate-700"><strong>Encaminhamento:</strong> {item.destino}</p>}{item.modalidade && <p className="mt-1 text-sm text-slate-700"><strong>Modalidade:</strong> {modalityLabel(item.modalidade)}</p>}{item.estagiario && <p className="mt-1 text-sm text-slate-700"><strong>Estagiário(a):</strong> {item.estagiario}</p>}{item.supervisor && <p className="mt-1 text-sm text-slate-700"><strong>Supervisor(a):</strong> {item.supervisor}</p>}{item.observacao && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">{item.observacao}</p>}</article>)}</div>}
-          <div className="mt-5 flex justify-end border-t border-slate-100 pt-3"><button type="button" onClick={closeModal} className={`${button} border border-slate-200 text-slate-700`}>Fechar</button></div>
-        </section></div>
+      {selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+          <form onSubmit={saveTriage} className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 md:px-6">
+              <div><p className="text-xs font-bold uppercase tracking-wide text-sky-700">Registro formal</p><h2 className="mt-1 text-xl font-bold text-slate-900">Triagem de {displayName(selected.paciente)}</h2><p className="mt-1 text-xs text-slate-500">Entrada na fila em {dateBR(selected.dataEntrada)} · {daysWaiting(selected.dataEntrada)} dia(s) de espera</p></div>
+              <button type="button" disabled={saving} onClick={closeModal} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={20} /></button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 md:p-6">
+              <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800"><UserRound size={16} /> Dados para identificação</h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div><p className="text-xs text-slate-500">Nome completo</p><p className="text-sm font-medium text-slate-800">{selected.paciente?.nomeCompleto || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">CPF</p><p className="text-sm font-medium text-slate-800">{selected.paciente?.cpf || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Telefone celular</p><p className="text-sm font-medium text-slate-800">{selected.paciente?.telefoneCelular || selected.paciente?.telefone || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Data de nascimento</p><p className="text-sm font-medium text-slate-800">{dateBR(selected.paciente?.dataNascimento)}</p></div>
+                  <div><p className="text-xs text-slate-500">Tipo de atendimento solicitado</p><p className="text-sm font-medium text-slate-800">{selected.paciente?.tipoAtendimento || '—'}</p></div>
+                  <div className="sm:col-span-2"><p className="text-xs text-slate-500">Demanda</p><p className="whitespace-pre-wrap text-sm text-slate-800">{selected.paciente?.demanda || '—'}</p></div>
+                  <div className="sm:col-span-2"><p className="text-xs text-slate-500">Descrição da queixa</p><p className="whitespace-pre-wrap text-sm text-slate-800">{selected.paciente?.descricaoQueixa || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Responsável legal</p><p className="text-sm text-slate-800">{selected.paciente?.nomeResponsavel || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Telefone do responsável</p><p className="text-sm text-slate-800">{selected.paciente?.telefoneResponsavel || '—'}</p></div>
+                  <div className="sm:col-span-2"><p className="text-xs text-slate-500">Necessidades específicas / acessibilidade</p><p className="whitespace-pre-wrap text-sm text-slate-800">{selected.paciente?.necessidadesEspecificas || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Rede de apoio</p><p className="text-sm text-slate-800">{selected.paciente?.contatoRedeApoio || '—'}</p></div>
+                  <div><p className="text-xs text-slate-500">Disponibilidade de horário</p><p className="text-sm text-slate-800">{selected.paciente?.disponibilidadeHorario || '—'}</p></div>
+                </div>
+              </section>
+
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-semibold text-slate-700">Data da triagem<input required type="date" max={localToday()} className={input} value={dataTriagem} onChange={(e) => setDataTriagem(e.target.value)} /></label>
+                <label className="block text-sm font-semibold text-slate-700">Responsável pela triagem<select required className={input} value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)}><option value="">Selecione coordenador/supervisor</option>{responsableOptions.map((person) => <option key={person.id} value={person.id}>{person.nome} — {responsibleFunctionsLabel(person)}</option>)}</select>{responsableOptions.length === 0 && <span className="mt-1 block text-xs font-normal text-amber-700">Nenhum supervisor/coordenador ativo foi encontrado para seleção.</span>}</label>
+              </section>
+
+              <section className="space-y-3">
+                <div><h3 className="text-sm font-bold text-slate-900">Decisão da triagem</h3><p className="mt-1 text-xs text-slate-500">Escolha o destino após a avaliação. Esta decisão será registrada no histórico.</p></div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className={`cursor-pointer rounded-xl border p-4 transition ${resultado === 'PERMANECE_CEPSI' ? 'border-sky-500 bg-sky-50' : 'border-slate-200 hover:bg-slate-50'}`}><input type="radio" name="resultado" value="PERMANECE_CEPSI" checked={resultado === 'PERMANECE_CEPSI'} onChange={() => setResultado('PERMANECE_CEPSI')} className="mr-2" /><span className="font-semibold text-slate-800">Permanecer no CEPSI</span><p className="mt-1 pl-6 text-xs text-slate-500">Definir uma ou mais modalidades internas.</p></label>
+                  <label className={`cursor-pointer rounded-xl border p-4 transition ${resultado === 'ENCAMINHAMENTO_EXTERNO' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:bg-slate-50'}`}><input type="radio" name="resultado" value="ENCAMINHAMENTO_EXTERNO" checked={resultado === 'ENCAMINHAMENTO_EXTERNO'} onChange={() => setResultado('ENCAMINHAMENTO_EXTERNO')} className="mr-2" /><span className="font-semibold text-slate-800">Encaminhar para outro serviço</span><p className="mt-1 pl-6 text-xs text-slate-500">Registra o destino e encerra esta entrada na fila.</p></label>
+                </div>
+              </section>
+
+              {resultado === 'PERMANECE_CEPSI' ? (
+                <section className="space-y-3">
+                  <div><h3 className="text-sm font-bold text-slate-900">Modalidade(s) indicada(s)</h3><p className="mt-1 text-xs text-slate-500">Marque todas as modalidades necessárias. A equipe pode ser designada agora ou posteriormente.</p></div>
+                  {MODALITIES.map((item) => {
+                    const checked = modalidades.includes(item.value);
+                    const allocation = alocacoes[item.value];
+                    return <div key={item.value} className={`rounded-xl border p-4 ${checked ? 'border-sky-200 bg-sky-50/60' : 'border-slate-200'}`}>
+                      <label className="flex cursor-pointer items-start gap-3"><input type="checkbox" checked={checked} onChange={() => toggleModality(item.value)} className="mt-1 h-4 w-4 rounded border-slate-300 text-sky-700" /><span><span className="block text-sm font-semibold text-slate-800">{item.label}</span><span className="mt-0.5 block text-xs text-slate-500">{item.description}</span></span></label>
+                      {checked && <div className="mt-4 grid grid-cols-1 gap-3 border-t border-sky-100 pt-3 sm:grid-cols-2">
+                        <label className="block text-xs font-semibold text-slate-600">Estagiário<select className={input} value={allocation.estagiarioId} onChange={(e) => updateAllocation(item.value, 'estagiarioId', e.target.value)}><option value="">A definir / aguardando vaga</option>{interns.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+                        <label className="block text-xs font-semibold text-slate-600">Supervisor<select className={input} value={allocation.supervisorId} onChange={(e) => updateAllocation(item.value, 'supervisorId', e.target.value)}><option value="">A definir / aguardando vaga</option>{supervisors.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+                        {interns.length === 0 && <p className="text-xs font-normal text-amber-700 sm:col-span-2">Nenhum estagiário ativo disponível. A modalidade poderá permanecer aguardando vaga.</p>}
+                      </div>}
+                    </div>;
+                  })}
+                </section>
+              ) : (
+                <section className="grid grid-cols-1 gap-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
+                  <label className="block text-sm font-semibold text-slate-700">Serviço de destino<input required className={input} value={servicoDestino} onChange={(e) => setServicoDestino(e.target.value)} placeholder="Nome do serviço, unidade ou instituição" /></label>
+                  <label className="block text-sm font-semibold text-slate-700">Motivo do encaminhamento<textarea required rows={3} className={input} value={motivoEncaminhamento} onChange={(e) => setMotivoEncaminhamento(e.target.value)} placeholder="Registre a justificativa e orientações do encaminhamento" /></label>
+                </section>
+              )}
+
+              <label className="block text-sm font-semibold text-slate-700">Observações da triagem<textarea rows={3} className={input} value={observacao} onChange={(e) => setObservacao(e.target.value)} placeholder="Informações complementares relevantes para o registro" /></label>
+
+              {modalError && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" />{modalError}</div>}
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 px-5 py-4 sm:flex-row sm:justify-end md:px-6">
+              <button type="button" onClick={closeModal} disabled={saving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button>
+              <button type="submit" disabled={saving} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}><CheckCircle2 size={16} />{saving ? 'Salvando...' : 'Registrar triagem'}</button>
+            </div>
+          </form>
+        </div>
       )}
     </main>
   );

@@ -12,6 +12,7 @@ import {
 import { CreatePacienteDto } from './dto/create-paciente.dto';
 import { QueryPacientesDto } from './dto/query-pacientes.dto';
 import { UpdatePacienteDto } from './dto/update-paciente.dto';
+import { ArquivarPacienteDto } from './dto/arquivar-paciente.dto';
 import { PacientesService } from './pacientes.service';
 
 @Controller('pacientes')
@@ -26,6 +27,11 @@ export class PacientesController {
   @Get()
   findAll(@Query() query: QueryPacientesDto) {
     return this.pacientesService.findAll(query);
+  }
+
+  @Get('arquivados')
+  findArchived(@Query() query: QueryPacientesDto) {
+    return this.pacientesService.findArchived(query);
   }
 
   @Get('estatisticas')
@@ -44,6 +50,19 @@ export class PacientesController {
     @Body() dto: UpdatePacienteDto,
   ) {
     return this.pacientesService.update(id, dto);
+  }
+
+  @Patch(':id/arquivar')
+  archive(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ArquivarPacienteDto,
+  ) {
+    return this.pacientesService.archive(id, dto.motivo);
+  }
+
+  @Patch(':id/restaurar')
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.pacientesService.restore(id);
   }
 
   @Delete(':id')
