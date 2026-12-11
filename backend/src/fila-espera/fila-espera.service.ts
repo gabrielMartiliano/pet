@@ -3,7 +3,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateFilaEsperaDto } from './dto/create-fila-espera.dto';
 import { UpdateSituacaoDto } from './dto/update-situacao.dto';
 import { CreateTentativaContatoDto } from './dto/create-tentativa-contato.dto';
-import { RegistrarTriagemDto } from './dto/registrar-triagem.dto';
 import { AtualizarAcompanhamentoDto } from './dto/atualizar-acompanhamento.dto';
 
 const SITUACOES_TERMINAIS = ['DESISTIU', 'FINALIZADO', 'CANCELADO', 'ENCAMINHADO_OUTRO_SERVICO'];
@@ -78,6 +77,9 @@ export class FilaEsperaService {
 
   async updateSituacao(id: string, dto: UpdateSituacaoDto, autorNome?: string) {
     const atual = await this.findOne(id);
+    if (dto.situacao === 'TRIAGEM_REALIZADA') throw new BadRequestException('Registre a triagem pelo módulo Gestão de Triagens.');
+    if (dto.situacao === 'AGUARDANDO_TRIAGEM' && atual.passouTriagem) throw new BadRequestException('Este paciente já passou pela triagem. Não é possível retorná-lo à situação pendente por esta ação.');
+    if (['AGUARDANDO_VAGA', 'EM_ATENDIMENTO'].includes(dto.situacao) && !atual.passouTriagem) throw new BadRequestException('Conclua a triagem no módulo Gestão de Triagens antes de encaminhar para vaga ou atendimento.');
     if (SITUACOES_TERMINAIS.includes(dto.situacao) && !dto.motivoSaida?.trim()) {
       throw new BadRequestException('Informe o motivo para encerrar ou encaminhar este registro.');
     }
@@ -86,29 +88,11 @@ export class FilaEsperaService {
       await tx.filaEspera.update({ where: { id }, data: {
         situacao: dto.situacao as any,
         ...(terminal ? { dataSaida: new Date(), motivoSaida: dto.motivoSaida!.trim() } : { dataSaida: null, motivoSaida: null }),
-        ...(dto.situacao === 'AGUARDANDO_TRIAGEM' ? { passouTriagem: false } : {}),
       } });
       await this.historico(tx, {
         filaEsperaId: id, situacao: dto.situacao, motivo: dto.motivoSaida?.trim() || null,
         autorNome: autorNome || 'Usuário não identificado', campo: 'SITUACAO',
         valorAnterior: atual.situacao, valorNovo: dto.situacao,
-      });
-      return this.findOneWith(tx, id);
-    });
-  }
-
-  async registrarTriagem(id: string, dto: RegistrarTriagemDto, autorNome?: string) {
-    const atual = await this.findOne(id);
-    return this.prisma.$transaction(async tx => {
-      await tx.filaEspera.update({ where: { id }, data: {
-        passouTriagem: true, triagemEm: new Date(dto.dataTriagem),
-        triagemResponsavel: dto.responsavel.trim(), triagemObservacao: dto.observacao?.trim() || null,
-      } });
-      await this.historico(tx, {
-        filaEsperaId: id, situacao: atual.situacao, campo: 'TRIAGEM',
-        valorAnterior: atual.passouTriagem ? 'Triagem já realizada' : 'Pendente',
-        valorNovo: `Realizada em ${new Date(dto.dataTriagem).toLocaleDateString('pt-BR')} por ${dto.responsavel.trim()}`,
-        motivo: dto.observacao?.trim() || null, autorNome: autorNome || 'Usuário não identificado',
       });
       return this.findOneWith(tx, id);
     });
@@ -132,7 +116,8 @@ export class FilaEsperaService {
   }
 
   async addTentativa(id: string, dto: CreateTentativaContatoDto, autorNome?: string) {
-    await this.findOne(id);
+    const atual = await this.findOne(id);
+    if (SITUACOES_TERMINAIS.includes(atual.situacao)) throw new BadRequestException('Não é possível registrar contato em um registro encerrado.');
     return this.prisma.$transaction(async tx => {
       const tentativa = await tx.tentativaContato.create({ data: {
         filaEsperaId: id, resultado: dto.resultado as any,

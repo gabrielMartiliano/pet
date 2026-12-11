@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   UserPlus,
   ClipboardList,
+  ClipboardCheck,
   CalendarDays,
   Stethoscope,
   Contact,
@@ -21,6 +22,11 @@ const menuItems = [
   { label: "Painel", href: "/", icon: LayoutDashboard },
   { label: "Pacientes", href: "/pacientes", icon: UserPlus },
   { label: "Fila de Espera", href: "/filaEspera", icon: ClipboardList },
+  {
+    label: "Gestão de Triagens",
+    href: "/gestaoTriagens",
+    icon: ClipboardCheck,
+  },
   { label: "Reserva de Sala", href: "/reservas", icon: CalendarDays },
   { label: "Atendimento", href: "/atendimento", icon: Stethoscope },
   { label: "Contato", href: "/contato", icon: Contact },
@@ -56,7 +62,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
             item.href === "/"
               ? pathname === "/"
               : pathname === item.href ||
-                pathname.startsWith(item.href + "/");
+                pathname.startsWith(`${item.href}/`);
 
           return (
             <Link
@@ -64,6 +70,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
               href={item.href}
               onClick={onNavigate}
               className={`sidebar-link ${active ? "active" : ""}`}
+              aria-current={active ? "page" : undefined}
             >
               <Icon size={17} strokeWidth={2.2} />
               <span>{item.label}</span>

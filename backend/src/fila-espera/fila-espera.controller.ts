@@ -4,7 +4,6 @@ import { FilaEsperaService } from './fila-espera.service';
 import { CreateFilaEsperaDto } from './dto/create-fila-espera.dto';
 import { UpdateSituacaoDto } from './dto/update-situacao.dto';
 import { CreateTentativaContatoDto } from './dto/create-tentativa-contato.dto';
-import { RegistrarTriagemDto } from './dto/registrar-triagem.dto';
 import { AtualizarAcompanhamentoDto } from './dto/atualizar-acompanhamento.dto';
 
 type AuthenticatedRequest = Request & { user?: { name?: string; nome?: string; email?: string; username?: string } };
@@ -34,11 +33,6 @@ export class FilaEsperaController {
   @Patch(':id/situacao')
   updateSituacao(@Param('id') id: string, @Body() dto: UpdateSituacaoDto, @Req() req: AuthenticatedRequest) {
     return this.service.updateSituacao(id, dto, actorName(req));
-  }
-
-  @Patch(':id/triagem')
-  registrarTriagem(@Param('id') id: string, @Body() dto: RegistrarTriagemDto, @Req() req: AuthenticatedRequest) {
-    return this.service.registrarTriagem(id, dto, actorName(req));
   }
 
   @Patch(':id/acompanhamento')
