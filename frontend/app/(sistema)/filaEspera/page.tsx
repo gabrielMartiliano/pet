@@ -93,7 +93,9 @@ const SITUACOES = [
 
 // A triagem é registrada no formulário próprio. Por isso, ela não aparece
 // como uma opção de alteração da situação da fila.
-const SITUACOES_EDITAVEIS = SITUACOES.filter(([value]) => value !== 'TRIAGEM_REALIZADA');
+// A fila só permite encerramentos administrativos. Triagem e início do atendimento
+// são registrados nos respectivos módulos, para não haver mudança manual de etapa.
+const SITUACOES_EDITAVEIS = SITUACOES.filter(([value]) => ['DESISTIU', 'CANCELADO'].includes(value));
 
 const RESULTADOS = [
   ['ATENDEU', 'Atendeu'],
@@ -605,7 +607,7 @@ export default function FilaEsperaPage() {
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-sky-700">Gestão de atendimento</p>
             <h1 className="mt-1 text-2xl font-bold text-slate-900">Fila de espera</h1>
-            <p className="mt-1 text-sm text-slate-500">Acompanhe pacientes, contatos e a permanência na fila. A gestão das triagens fica em módulo próprio.</p>
+            <p className="mt-1 text-sm text-slate-500">Acompanhe contatos, prazos e permanência na fila. Registre desistências/cancelamentos aqui; decisões de triagem são feitas no módulo próprio.</p>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
@@ -724,7 +726,7 @@ export default function FilaEsperaPage() {
                           <button type="button" title="Visualizar histórico" aria-label={`Visualizar histórico de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => void openDetails(entry)} className="rounded-md p-2 text-slate-500 hover:bg-sky-50 hover:text-sky-700"><History size={17} /></button>
                           <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar contato'} aria-label={`Registrar contato de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('contact', entry)} className="rounded-md p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"><Phone size={17} /></button>
                           <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Acompanhamento'} aria-label={`Acompanhamento de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('followup', entry)} className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"><UserRound size={17} /></button>
-                          <button type="button" title="Alterar situação" aria-label={`Alterar situação de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('status', entry)} className="rounded-md p-2 text-slate-500 hover:bg-orange-50 hover:text-orange-700"><ArrowRightLeft size={17} /></button>
+                          <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar desistência ou cancelamento'} aria-label={`Alterar situação de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('status', entry)} className="rounded-md p-2 text-slate-500 hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-40"><ArrowRightLeft size={17} /></button>
                         </div>
                       </td>
                     </tr>

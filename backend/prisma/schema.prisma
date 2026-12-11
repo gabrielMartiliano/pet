@@ -6,8 +6,14 @@ datasource db {
   provider = "postgresql"
 }
 
-enum UserRole {
+// Perfil de acesso ao sistema: não representa a função operacional no CEPSI.
+enum AccessRole {
   ADMIN
+  USUARIO
+}
+
+// Uma pessoa pode exercer mais de uma função operacional no CEPSI.
+enum UserFunction {
   COORDENADOR
   SUPERVISOR
   ESTAGIARIO
@@ -19,7 +25,8 @@ model User {
   nome          String
   email         String   @unique
   password      String
-  role          UserRole @default(ESTAGIARIO)
+  accessRole    AccessRole    @default(USUARIO)
+  funcoes       UserFunction[] @default([])
 
   ativo         Boolean  @default(true)
 
@@ -29,8 +36,13 @@ model User {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  @@index([role])
+  triagensResponsavel Triagem[] @relation("ResponsavelTriagem")
+  encaminhamentosEstagiario EncaminhamentoCEPSI[] @relation("EstagiarioCEPSI")
+  encaminhamentosSupervisor EncaminhamentoCEPSI[] @relation("SupervisorCEPSI")
+
+  @@index([accessRole])
   @@index([ativo])
+
   @@map("usuarios")
 }
 
@@ -68,7 +80,9 @@ model Patient {
   necessidadesEspecificas String?
   dataAdmissao            DateTime?
   disponibilidadeHorario  String?
-  status                  String    @default("AGUARDANDO_TRIAGEM")
+  status                  String    @default("CADASTRADO")
+  arquivadoEm             DateTime?
+  motivoArquivamento      String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -77,6 +91,7 @@ model Patient {
 
   @@index([nomeCompleto])
   @@index([status])
+  @@index([arquivadoEm])
   @@index([telefoneCelular])
   @@map("pacientes")
 }
@@ -102,19 +117,19 @@ enum ResultadoContato {
 }
 
 model FilaEspera {
-  id                    String              @id @default(uuid()) @db.Uuid
-  pacienteId            String              @db.Uuid
-  dataEntrada           DateTime            @default(now())
-  situacao              SituacaoFila        @default(AGUARDANDO_TRIAGEM)
-  passouTriagem         Boolean             @default(false)
-  observacao            String?
-  dataSaida             DateTime?
-  motivoSaida           String?
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
-  paciente              Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
-  tentativas            TentativaContato[]
-  historico             HistoricoSituacao[]
+  id            String              @id @default(uuid()) @db.Uuid
+  pacienteId    String              @db.Uuid
+  dataEntrada   DateTime            @default(now())
+  situacao      SituacaoFila        @default(AGUARDANDO_TRIAGEM)
+  passouTriagem Boolean             @default(false)
+  observacao    String?
+  dataSaida     DateTime?
+  motivoSaida   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  paciente      Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  tentativas    TentativaContato[]
+  historico     HistoricoSituacao[]
   responsavelNome       String?
   proximoContatoEm      DateTime?
   triagemEm             DateTime?
@@ -124,56 +139,100 @@ model FilaEspera {
 
   @@index([situacao, dataEntrada])
   @@index([pacienteId])
-  @@index([passouTriagem])
   @@map("fila_espera")
 }
 
 model TentativaContato {
-  id               String           @id @default(uuid()) @db.Uuid
-  filaEsperaId     String           @db.Uuid
-  dataContato      DateTime         @default(now())
-  resultado        ResultadoContato
-  observacao       String?
-  createdAt        DateTime         @default(now())
-  filaEspera       FilaEspera       @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
-  proximoContatoEm DateTime?
-  autorNome        String?
-
+  id           String           @id @default(uuid()) @db.Uuid
+  filaEsperaId String           @db.Uuid
+  dataContato  DateTime         @default(now())
+  resultado    ResultadoContato
+  observacao   String?
+  createdAt    DateTime         @default(now())
+  filaEspera   FilaEspera       @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  proximoContatoEm      DateTime?
+  autorNome             String?
   @@index([filaEsperaId, dataContato])
   @@map("tentativas_contato")
 }
 
 model HistoricoSituacao {
-  id            String       @id @default(uuid()) @db.Uuid
-  filaEsperaId  String       @db.Uuid
-  situacao      SituacaoFila
-  motivo        String?
-  createdAt     DateTime     @default(now())
-  filaEspera    FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
-  autorNome     String?
-  campo         String?
-  valorAnterior String?
-  valorNovo     String?
-
+  id           String       @id @default(uuid()) @db.Uuid
+  filaEsperaId String       @db.Uuid
+  situacao     SituacaoFila
+  motivo       String?
+  createdAt    DateTime     @default(now())
+  filaEspera   FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
+  autorNome             String?
+  campo                 String?
+  valorAnterior         String?
+  valorNovo             String?
   @@index([filaEsperaId, createdAt])
   @@map("historico_situacao_fila")
 }
 
-model Triagem {
-  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  filaEsperaId String     @db.Uuid
-  dataTriagem  DateTime
-  responsavel  String
-  resultado    String
-  destino      String?
-  modalidade   String?
-  estagiario   String?
-  supervisor   String?
-  observacao   String?
-  createdAt    DateTime   @default(now())
-  filaEspera   FilaEspera @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
 
-  @@index([filaEsperaId, dataTriagem(sort: Desc)])
-  @@index([resultado, dataTriagem(sort: Desc)])
+enum ResultadoTriagem {
+  PERMANECE_CEPSI
+  ENCAMINHAMENTO_EXTERNO
+}
+
+enum ModalidadeCEPSI {
+  AVALIACAO_PSICOLOGICA
+  PSICOTERAPIA_INDIVIDUAL
+  PSICOTERAPIA_GRUPO
+}
+
+enum SituacaoEncaminhamentoCEPSI {
+  AGUARDANDO_VAGA
+  AGUARDANDO_ATENDIMENTO
+  EM_ATENDIMENTO
+  FINALIZADO
+  CANCELADO
+}
+
+model Triagem {
+  id                       String          @id @default(uuid()) @db.Uuid
+  filaEsperaId             String          @db.Uuid
+  dataTriagem              DateTime        @default(now())
+  responsavelId            Int
+  responsavelNome          String
+  resultado                ResultadoTriagem
+  servicoDestino           String?
+  motivoEncaminhamento     String?
+  observacao               String?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  filaEspera               FilaEspera      @relation(fields: [filaEsperaId], references: [id], onDelete: Restrict)
+  responsavel              User            @relation("ResponsavelTriagem", fields: [responsavelId], references: [id], onDelete: Restrict)
+  encaminhamentos          EncaminhamentoCEPSI[]
+
+  @@index([filaEsperaId, dataTriagem])
+  @@index([responsavelId, dataTriagem])
   @@map("triagens")
+}
+
+model EncaminhamentoCEPSI {
+  id                       String                      @id @default(uuid()) @db.Uuid
+  triagemId                String                      @db.Uuid
+  modalidade               ModalidadeCEPSI
+  situacao                 SituacaoEncaminhamentoCEPSI  @default(AGUARDANDO_VAGA)
+  estagiarioId             Int?
+  estagiarioNomeSnapshot   String?
+  supervisorId             Int?
+  supervisorNomeSnapshot   String?
+  observacao               String?
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
+
+  triagem                  Triagem @relation(fields: [triagemId], references: [id], onDelete: Cascade)
+  estagiario               User?   @relation("EstagiarioCEPSI", fields: [estagiarioId], references: [id], onDelete: SetNull)
+  supervisor               User?   @relation("SupervisorCEPSI", fields: [supervisorId], references: [id], onDelete: SetNull)
+
+  @@unique([triagemId, modalidade])
+  @@index([modalidade, situacao])
+  @@index([estagiarioId])
+  @@index([supervisorId])
+  @@map("encaminhamentos_cepsi")
 }

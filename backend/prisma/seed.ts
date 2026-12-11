@@ -28,7 +28,8 @@ async function main() {
   nome: "gabriel",
   email: "gabrielmartiliano2@gmail.com",
   password: "$2a$12$Q1Yp.OqPLCz/NyFQZJPLse36ibcvAqa68smR7s2u82Uypj3cftB7.",
-  role: "ADMIN",
+  accessRole: "ADMIN",
+  funcoes: [],
   updatedAt : "2026-12-09T00:00:00.000Z"
     },
   });

@@ -1,10 +1,9 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
-
-const SITUACOES = ['AGUARDANDO_TRIAGEM', 'TRIAGEM_REALIZADA', 'AGUARDANDO_VAGA', 'EM_ATENDIMENTO', 'ENCAMINHADO_OUTRO_SERVICO', 'DESISTIU', 'FINALIZADO', 'CANCELADO'];
+import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import { SituacaoFila } from '@prisma/client';
 
 export class UpdateSituacaoDto {
-  @IsIn(SITUACOES)
-  situacao: string;
+  @IsEnum(SituacaoFila)
+  situacao!: SituacaoFila;
 
   @IsOptional()
   @IsString()
@@ -13,6 +12,6 @@ export class UpdateSituacaoDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(4000)
+  @MaxLength(2000)
   observacao?: string;
 }

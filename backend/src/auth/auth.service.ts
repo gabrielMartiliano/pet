@@ -65,7 +65,7 @@ export class AuthService {
       },
     });
 
-    // A role não vai no token: ela será lida novamente do banco
+    // Perfil e funções não vão no token: são lidos novamente do banco
     // pela JwtStrategy em cada requisição autenticada.
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
@@ -78,7 +78,8 @@ export class AuthService {
         id: user.id,
         nome: user.nome,
         email: user.email,
-        role: user.role,
+        accessRole: user.accessRole,
+        funcoes: user.funcoes,
       },
     };
   }

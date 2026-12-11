@@ -1,15 +1,18 @@
+import { Type } from 'class-transformer';
 import {
   IsDateString,
-  IsEmail,
   IsNotEmpty,
+  IsEmail,
+  IsInt,
   IsOptional,
   IsString,
+  Min,
 } from 'class-validator';
 
 export class CreatePacienteDto {
   @IsString()
   @IsNotEmpty()
-  nomeCompleto: string;
+  nomeCompleto!: string;
 
   @IsOptional()
   @IsString()
@@ -17,26 +20,64 @@ export class CreatePacienteDto {
 
   @IsString()
   @IsNotEmpty()
-  cpf: string;
+  cpf!: string;
 
   @IsOptional()
   @IsString()
   rg?: string;
 
   @IsDateString()
-  dataNascimento: string;
+  dataNascimento!: string;
+
+  @IsOptional()
+  @IsString()
+  genero?: string;
 
   @IsOptional()
   @IsString()
   telefoneCelular?: string;
 
   @IsOptional()
-  @IsString()
-  telefoneAlternativo?: string;
-
-  @IsOptional()
   @IsEmail()
   email?: string;
+
+  @IsOptional()
+  @IsString()
+  perfilSocial?: string;
+
+  @IsOptional()
+  @IsString()
+  racaEtnia?: string;
+
+  @IsOptional()
+  @IsString()
+  estadoCivil?: string;
+
+  @IsOptional()
+  @IsString()
+  escolaridade?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  numeroFilhos?: number;
+
+  @IsOptional()
+  @IsString()
+  nomeResponsavel?: string;
+
+  @IsOptional()
+  @IsString()
+  telefoneResponsavel?: string;
+
+  @IsOptional()
+  @IsString()
+  contatoRedeApoio?: string;
+
+  @IsOptional()
+  @IsString()
+  envioDocumentos?: string;
 
   @IsOptional()
   @IsString()
@@ -68,19 +109,11 @@ export class CreatePacienteDto {
 
   @IsOptional()
   @IsString()
-  responsavel?: string;
-
-  @IsOptional()
-  @IsString()
-  redeApoio?: string;
-
-  @IsOptional()
-  @IsString()
   demanda?: string;
 
   @IsOptional()
   @IsString()
-  queixa?: string;
+  descricaoQueixa?: string;
 
   @IsOptional()
   @IsString()
@@ -88,21 +121,13 @@ export class CreatePacienteDto {
 
   @IsOptional()
   @IsString()
-  disponibilidade?: string;
-
-  @IsOptional()
-  @IsString()
-  acessibilidade?: string;
-
-  @IsOptional()
-  @IsString()
-  observacao?: string;
-
-  @IsOptional()
-  @IsString()
-  status?: string;
+  necessidadesEspecificas?: string;
 
   @IsOptional()
   @IsDateString()
   dataAdmissao?: string;
+
+  @IsOptional()
+  @IsString()
+  disponibilidadeHorario?: string;
 }

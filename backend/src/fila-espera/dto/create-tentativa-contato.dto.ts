@@ -1,21 +1,19 @@
-import { IsDateString, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
-
-const RESULTADOS = ['ATENDEU', 'NAO_ATENDEU', 'RETORNAR_DEPOIS', 'DESISTIU', 'NUMERO_INVALIDO', 'OUTRO'];
+import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { ResultadoContato } from '@prisma/client';
 
 export class CreateTentativaContatoDto {
-  @IsIn(RESULTADOS)
-  resultado: string;
+  @IsEnum(ResultadoContato)
+  resultado!: ResultadoContato;
 
   @IsOptional()
   @IsDateString()
   dataContato?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(4000)
-  observacao?: string;
-
-  @IsOptional()
   @IsDateString()
   proximoContatoEm?: string;
+
+  @IsOptional()
+  @IsString()
+  observacao?: string;
 }

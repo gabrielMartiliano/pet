@@ -5,7 +5,8 @@ import {
   Search,
   Plus,
   Pencil,
-  Trash2,
+  Archive,
+  ArchiveRestore,
   Eye,
   RefreshCw,
   X,
@@ -13,6 +14,7 @@ import {
   UserRound,
   MapPin,
   ClipboardList,
+  ClipboardCheck,
   Users,
   ChevronLeft,
   ChevronRight,
@@ -26,13 +28,13 @@ type Patient = {
   rg?: string;
   dataNascimento?: string;
   genero?: string;
-  telefone?: string;
+  telefoneCelular?: string;
   email?: string;
   perfilSocial?: string;
   racaEtnia?: string;
   estadoCivil?: string;
   escolaridade?: string;
-  numeroFilhos?: string;
+  numeroFilhos?: number | string;
   nomeResponsavel?: string;
   telefoneResponsavel?: string;
   contatoRedeApoio?: string;
@@ -51,17 +53,31 @@ type Patient = {
   dataAdmissao?: string;
   disponibilidadeHorario?: string;
   status?: string;
+  arquivadoEm?: string | null;
+  motivoArquivamento?: string | null;
 };
 
-type PatientForm = Omit<Patient, "id">;
+type PatientForm = Omit<Patient, "id" | "status">;
 type FormErrors = Partial<Record<keyof PatientForm, string>>;
 
 const STATUS_OPTIONS = [
+  { value: "CADASTRADO", label: "Cadastrado — ainda não entrou na fila" },
   { value: "AGUARDANDO_TRIAGEM", label: "Aguardando triagem" },
+  { value: "AGUARDANDO_VAGA", label: "Aguardando vaga no CEPSI" },
+  { value: "AGUARDANDO_ATENDIMENTO", label: "Equipe definida — aguardando agendamento" },
   { value: "EM_ATENDIMENTO", label: "Em atendimento" },
-  { value: "AGUARDANDO_ATENDIMENTO", label: "Aguardando atendimento" },
+  { value: "ENCAMINHADO_OUTRO_SERVICO", label: "Encaminhado a outro serviço" },
+  { value: "DESISTIU", label: "Desistiu" },
   { value: "FINALIZADO", label: "Finalizado" },
   { value: "CANCELADO", label: "Cancelado" },
+] as const;
+
+const ACTIVE_FLOW_STATUSES = [
+  "AGUARDANDO_TRIAGEM",
+  "TRIAGEM_REALIZADA",
+  "AGUARDANDO_VAGA",
+  "AGUARDANDO_ATENDIMENTO",
+  "EM_ATENDIMENTO",
 ] as const;
 
 function onlyDigits(value: string) {
@@ -115,14 +131,14 @@ function validateField(name: keyof PatientForm, value: string): string {
       return "A data de nascimento não pode ser futura.";
     }
   }
-  if (name === "status" && !STATUS_OPTIONS.some((option) => option.value === clean)) {
-    return "Selecione um status válido.";
+  if (name === "numeroFilhos" && clean && (!Number.isInteger(Number(clean)) || Number(clean) < 0)) {
+    return "Informe uma quantidade inteira igual ou maior que zero.";
   }
   if (name === "email" && clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
     return "Informe um e-mail válido.";
   }
   if (
-    (name === "telefone" || name === "telefoneResponsavel") &&
+    (name === "telefoneCelular" || name === "telefoneResponsavel") &&
     clean &&
     ![10, 11].includes(onlyDigits(clean).length)
   ) {
@@ -143,7 +159,7 @@ const emptyForm: PatientForm = {
   rg: "",
   dataNascimento: "",
   genero: "",
-  telefone: "",
+  telefoneCelular: "",
   email: "",
   perfilSocial: "",
   racaEtnia: "",
@@ -167,7 +183,6 @@ const emptyForm: PatientForm = {
   necessidadesEspecificas: "",
   dataAdmissao: "",
   disponibilidadeHorario: "",
-  status: "AGUARDANDO_TRIAGEM",
 };
 
 async function readResponse(response: Response) {
@@ -204,6 +219,7 @@ function Field({
   onChange,
   placeholder,
   type = "text",
+  min,
   options,
   optionLabels,
   error,
@@ -214,6 +230,7 @@ function Field({
   onChange: (name: keyof PatientForm, value: string) => void;
   placeholder?: string;
   type?: string;
+  min?: number;
   options?: string[];
   optionLabels?: { value: string; label: string }[];
   error?: string;
@@ -249,6 +266,7 @@ function Field({
         <input
           name={name}
           type={type}
+          min={min}
           value={value}
           onChange={(event) => onChange(name, event.target.value)}
           placeholder={placeholder}
@@ -290,6 +308,8 @@ export default function PacientesPage() {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Patient | null>(null);
   const [viewing, setViewing] = useState<Patient | null>(null);
@@ -321,7 +341,10 @@ export default function PacientesPage() {
     try {
       setError("");
       setLoading(true);
-      const result = await request("/pacientes");
+      const endpoint = showArchived
+        ? "/pacientes/arquivados?limit=100"
+        : "/pacientes?limit=100";
+      const result = await request(endpoint);
       const rows = Array.isArray(result)
         ? result
         : Array.isArray(result?.data)
@@ -337,7 +360,7 @@ export default function PacientesPage() {
     } finally {
       setLoading(false);
     }
-  }, [request]);
+  }, [request, showArchived]);
 
   useEffect(() => {
     void loadPatients();
@@ -352,7 +375,7 @@ export default function PacientesPage() {
         patient.nomeCompleto,
         patient.nomeSocial,
         patient.cpf,
-        patient.telefone,
+        patient.telefoneCelular,
         patient.email,
       ]
         .filter(Boolean)
@@ -448,9 +471,8 @@ export default function PacientesPage() {
       "nomeCompleto",
       "cpf",
       "dataNascimento",
-      "status",
       "email",
-      "telefone",
+      "telefoneCelular",
       "telefoneResponsavel",
       "cep",
     ];
@@ -476,18 +498,22 @@ export default function PacientesPage() {
       setSaving(true);
       setError("");
 
-      const payload = Object.fromEntries(
+      const payload: Record<string, unknown> = Object.fromEntries(
         Object.entries(form).map(([key, value]) => {
           if (typeof value !== "string") return [key, value];
           const clean = value.trim();
           if (!clean) return [key, undefined];
           if (key === "cpf") return [key, onlyDigits(clean)];
+          if (key === "numeroFilhos") return [key, Number(clean)];
           if (key === "dataNascimento" || key === "dataAdmissao") {
             return [key, new Date(`${clean}T00:00:00.000Z`).toISOString()];
           }
           return [key, clean];
         })
       );
+
+      // A situação operacional não é editável no cadastro; o backend define CADASTRADO.
+      delete payload.status;
 
       if (editing) {
         await request(`/pacientes/${editing.id}`, {
@@ -513,20 +539,73 @@ export default function PacientesPage() {
     }
   }
 
-  async function handleDelete(patient: Patient) {
+  async function handleArchive(patient: Patient) {
     const confirmed = window.confirm(
-      `Deseja realmente excluir ${patient.nomeCompleto || "este paciente"}?`
+      `Arquivar ${patient.nomeCompleto || "este paciente"}?\n\nO cadastro sairá da lista ativa, mas os dados e históricos serão preservados. Se houver processo ativo na fila, será necessário concluí-lo, cancelá-lo ou encaminhá-lo antes.`,
     );
     if (!confirmed) return;
 
     try {
       setError("");
-      await request(`/pacientes/${patient.id}`, { method: "DELETE" });
-      await loadPatients();
+      setSuccess("");
+      await request(`/pacientes/${patient.id}/arquivar`, {
+        method: "PATCH",
+        body: JSON.stringify({ motivo: "Arquivado pela gestão do CEPSI." }),
+      });
+      setSuccess(`${patient.nomeCompleto || "Paciente"} arquivado. O histórico foi preservado.`);
       if (viewing?.id === patient.id) setViewing(null);
+      await loadPatients();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível arquivar o paciente.");
+    }
+  }
+
+  async function handleRestore(patient: Patient) {
+    const confirmed = window.confirm(
+      `Restaurar ${patient.nomeCompleto || "este paciente"}?\n\nO cadastro voltará à lista ativa. O histórico anterior será mantido.`,
+    );
+    if (!confirmed) return;
+
+    try {
+      setError("");
+      setSuccess("");
+      await request(`/pacientes/${patient.id}/restaurar`, { method: "PATCH" });
+      setSuccess(`${patient.nomeCompleto || "Paciente"} restaurado com sucesso.`);
+      if (viewing?.id === patient.id) setViewing(null);
+      await loadPatients();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível restaurar o paciente.");
+    }
+  }
+
+  async function handleSendToTriage(patient: Patient) {
+    if (patient.arquivadoEm) {
+      setError("Restaure o cadastro antes de incluí-lo na fila de triagem.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Deseja incluir ${patient.nomeCompleto || "este paciente"} na fila para triagem?`
+    );
+    if (!confirmed) return;
+
+    try {
+      setError("");
+      setSuccess("");
+      const today = new Date();
+      today.setHours(12, 0, 0, 0);
+      await request("/fila-espera", {
+        method: "POST",
+        body: JSON.stringify({
+          pacienteId: String(patient.id),
+          dataEntrada: today.toISOString(),
+          observacao: "Entrada na fila iniciada a partir do cadastro de pacientes.",
+        }),
+      });
+      setSuccess(`${patient.nomeCompleto || "Paciente"} incluído na fila de triagem.`);
+      await loadPatients();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Não foi possível excluir."
+        err instanceof Error ? err.message : "Não foi possível incluir o paciente na fila."
       );
     }
   }
@@ -595,11 +674,11 @@ export default function PacientesPage() {
           <div className="xl:col-span-3">
             <Field
               label="Telefone celular"
-              name="telefone"
-              value={form.telefone || ""}
+              name="telefoneCelular"
+              value={form.telefoneCelular || ""}
               onChange={updateField}
               placeholder="(00) 00000-0000"
-              error={formErrors.telefone}
+              error={formErrors.telefoneCelular}
             />
           </div>
           <div className="xl:col-span-4">
@@ -672,9 +751,12 @@ export default function PacientesPage() {
             <Field
               label="Nº de filhos"
               name="numeroFilhos"
-              value={form.numeroFilhos || ""}
+              type="number"
+              min={0}
+              value={String(form.numeroFilhos ?? "")}
               onChange={updateField}
-              options={["Nenhum", "1", "2", "3", "4 ou mais"]}
+              placeholder="Quantidade"
+              error={formErrors.numeroFilhos}
             />
           </div>
           <div className="xl:col-span-4">
@@ -884,19 +966,6 @@ export default function PacientesPage() {
               options={["Calendário", "Manhã", "Tarde", "Noite", "Integral"]}
             />
           </div>
-          <div className="xl:col-span-3">
-            <Field
-              label="Status *"
-              name="status"
-              value={form.status || ""}
-              onChange={updateField}
-              optionLabels={STATUS_OPTIONS.map((option) => ({
-                value: option.value,
-                label: option.label,
-              }))}
-              error={formErrors.status}
-            />
-          </div>
         </div>
       </Section>
     </>
@@ -911,48 +980,64 @@ export default function PacientesPage() {
               Pacientes
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Gerencie os cadastros de pacientes do sistema.
+              Gerencie os cadastros. A situação do paciente é atualizada pela fila de espera e pela gestão das triagens.
             </p>
           </div>
-          <button
-            onClick={openCreate}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white transition hover:bg-[#063d5d]"
-          >
-            <Plus size={17} /> Novo paciente
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => { setShowArchived((current) => !current); setPage(1); setSearch(""); setError(""); setSuccess(""); }}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              {showArchived ? <Users size={17} /> : <Archive size={17} />}
+              {showArchived ? "Ver pacientes ativos" : "Ver arquivados"}
+            </button>
+            {!showArchived && (
+              <button
+                onClick={openCreate}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white transition hover:bg-[#063d5d]"
+              >
+                <Plus size={17} /> Novo paciente
+              </button>
+            )}
+          </div>
         </header>
 
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-sm text-slate-500">
-              Total de pacientes <Users size={18} className="text-sky-700" />
+        {showArchived ? (
+          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-amber-900">Cadastros arquivados</p>
+                <p className="mt-1 text-sm text-amber-800">Retirados da operação, mas com dados e históricos preservados.</p>
+              </div>
+              <p className="text-2xl font-bold text-amber-900">{patients.length}</p>
             </div>
-            <p className="mt-2 text-2xl font-bold text-slate-800">
-              {patients.length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-sm text-slate-500">Aguardando triagem</div>
-            <p className="mt-2 text-2xl font-bold text-amber-600">
-              {patients.filter((p) => p.status === "AGUARDANDO_TRIAGEM").length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-sm text-slate-500">Em atendimento</div>
-            <p className="mt-2 text-2xl font-bold text-emerald-700">
-              {patients.filter((p) => p.status === "EM_ATENDIMENTO").length}
-            </p>
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between text-sm text-slate-500">Total de pacientes <Users size={18} className="text-sky-700" /></div>
+              <p className="mt-2 text-2xl font-bold text-slate-800">{patients.length}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-sm text-slate-500">Aguardando triagem</div>
+              <p className="mt-2 text-2xl font-bold text-amber-600">{patients.filter((p) => p.status === "AGUARDANDO_TRIAGEM").length}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-sm text-slate-500">Em atendimento</div>
+              <p className="mt-2 text-2xl font-bold text-emerald-700">{patients.filter((p) => p.status === "EM_ATENDIMENTO").length}</p>
+            </div>
+          </section>
+        )}
 
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="font-semibold text-slate-800">
-                Lista de pacientes
+                {showArchived ? "Pacientes arquivados" : "Lista de pacientes"}
               </h2>
               <p className="text-xs text-slate-500">
-                {filtered.length} registro(s) encontrado(s)
+                {filtered.length} registro(s) {showArchived ? "arquivado(s)" : "encontrado(s)"}
               </p>
             </div>
             <div className="flex gap-2">
@@ -984,6 +1069,11 @@ export default function PacientesPage() {
           {error && (
             <div className="m-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
               {error}
+            </div>
+          )}
+          {success && (
+            <div role="status" className="m-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+              {success}
             </div>
           )}
 
@@ -1033,6 +1123,16 @@ export default function PacientesPage() {
                         <div className="font-semibold text-slate-800">
                           {patient.nomeCompleto || "Sem nome"}
                         </div>
+                        {patient.arquivadoEm && (
+                          <div className="mt-0.5 text-xs font-medium text-amber-700">
+                            Arquivado em {formatDate(patient.arquivadoEm)}
+                          </div>
+                        )}
+                        {showArchived && patient.motivoArquivamento && (
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            Motivo: {patient.motivoArquivamento}
+                          </div>
+                        )}
                         {patient.email && (
                           <div className="mt-0.5 text-xs text-slate-400">
                             {patient.email}
@@ -1043,7 +1143,7 @@ export default function PacientesPage() {
                         {patient.cpf || "—"}
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        {patient.telefone || "—"}
+                        {patient.telefoneCelular || "—"}
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         {formatDate(patient.dataNascimento)}
@@ -1059,6 +1159,16 @@ export default function PacientesPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
+                          {!showArchived && (!patient.status || !ACTIVE_FLOW_STATUSES.includes(patient.status as typeof ACTIVE_FLOW_STATUSES[number])) && (
+                            <button
+                              onClick={() => void handleSendToTriage(patient)}
+                              title={patient.status === "CADASTRADO" ? "Enviar para a fila de triagem" : "Criar nova entrada na fila"}
+                              aria-label={`Criar entrada na fila de triagem para ${patient.nomeCompleto || "paciente"}`}
+                              className="rounded-md p-2 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
+                            >
+                              <ClipboardCheck size={16} />
+                            </button>
+                          )}
                           <button
                             onClick={() => setViewing(patient)}
                             title="Visualizar"
@@ -1066,20 +1176,34 @@ export default function PacientesPage() {
                           >
                             <Eye size={16} />
                           </button>
-                          <button
-                            onClick={() => openEdit(patient)}
-                            title="Editar"
-                            className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                          >
-                            <Pencil size={16} />
-                          </button>
-                          <button
-                            onClick={() => void handleDelete(patient)}
-                            title="Excluir"
-                            className="rounded-md p-2 text-slate-500 hover:bg-red-50 hover:text-red-700"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {!showArchived ? (
+                            <>
+                              <button
+                                onClick={() => openEdit(patient)}
+                                title="Editar"
+                                className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                              >
+                                <Pencil size={16} />
+                              </button>
+                              <button
+                                onClick={() => void handleArchive(patient)}
+                                title="Arquivar cadastro"
+                                aria-label={`Arquivar ${patient.nomeCompleto || "paciente"}`}
+                                className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                              >
+                                <Archive size={16} />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => void handleRestore(patient)}
+                              title="Restaurar cadastro"
+                              aria-label={`Restaurar ${patient.nomeCompleto || "paciente"}`}
+                              className="rounded-md p-2 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
+                            >
+                              <ArchiveRestore size={16} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1193,7 +1317,7 @@ export default function PacientesPage() {
                 ["RG", viewing.rg],
                 ["Data de nascimento", formatDate(viewing.dataNascimento)],
                 ["Gênero", viewing.genero],
-                ["Telefone", viewing.telefone],
+                ["Telefone celular", viewing.telefoneCelular],
                 ["E-mail", viewing.email],
                 ["CEP", viewing.cep],
                 ["Logradouro", viewing.logradouro],

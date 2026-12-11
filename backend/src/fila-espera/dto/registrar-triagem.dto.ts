@@ -1,16 +1,62 @@
-import { IsDateString, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import { ModalidadeCEPSI, ResultadoTriagem } from '@prisma/client';
+
+export class EncaminhamentoTriagemDto {
+  @IsEnum(ModalidadeCEPSI)
+  modalidade!: ModalidadeCEPSI;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  estagiarioId?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  supervisorId?: number | null;
+}
 
 export class RegistrarTriagemDto {
   @IsDateString()
-  dataTriagem: string;
+  dataTriagem!: string;
 
+  @Type(() => Number)
+  @IsInt()
+  responsavelId!: number;
+
+  @IsEnum(ResultadoTriagem)
+  resultado!: ResultadoTriagem;
+
+  @ValidateIf((dto) => dto.resultado === ResultadoTriagem.ENCAMINHAMENTO_EXTERNO)
   @IsString()
   @IsNotEmpty()
-  @MaxLength(160)
-  responsavel: string;
+  servicoDestino?: string;
+
+  @ValidateIf((dto) => dto.resultado === ResultadoTriagem.ENCAMINHAMENTO_EXTERNO)
+  @IsString()
+  @IsNotEmpty()
+  motivoEncaminhamento?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(4000)
   observacao?: string;
+
+  @ValidateIf((dto) => dto.resultado === ResultadoTriagem.PERMANECE_CEPSI)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => EncaminhamentoTriagemDto)
+  encaminhamentos?: EncaminhamentoTriagemDto[];
 }
