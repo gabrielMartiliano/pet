@@ -238,6 +238,16 @@ export default function GestaoTriagensPage() {
   const [stageDetails, setStageDetails] = useState<QueueEntryDetails | null>(null);
   const [stageLoading, setStageLoading] = useState(false);
   const [stageError, setStageError] = useState('');
+  const [retificationTarget, setRetificationTarget] = useState<Triage | null>(null);
+  const [retificationDestination, setRetificationDestination] = useState('');
+  const [retificationReason, setRetificationReason] = useState('');
+  const [retificationJustification, setRetificationJustification] = useState('');
+  const [retificationSaving, setRetificationSaving] = useState(false);
+  const [retificationError, setRetificationError] = useState('');
+  const [editingModalitiesEntry, setEditingModalitiesEntry] = useState<QueueEntryDetails | null>(null);
+  const [selectedModalities, setSelectedModalities] = useState<Modality[]>([]);
+  const [modalitiesSaving, setModalitiesSaving] = useState(false);
+  const [modalitiesError, setModalitiesError] = useState('');
 
   const request = useCallback(async (path: string, init?: RequestInit) => {
     if (!API_URL) throw new Error('NEXT_PUBLIC_BACKEND_URL não foi configurada.');
@@ -321,10 +331,95 @@ export default function GestaoTriagensPage() {
     }
   }
 
+  function openModalitiesEditor(entry: QueueEntryDetails) {
+    const triage = lastTriage(entry);
+    if (!triage || triage.resultado !== 'PERMANECE_CEPSI') return;
+    setEditingModalitiesEntry(entry);
+    setSelectedModalities((triage.encaminhamentos ?? [])
+      .filter((referral) => referral.situacao !== 'CANCELADO')
+      .map((referral) => referral.modalidade));
+    setModalitiesError('');
+  }
+
+  async function saveModalities(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingModalitiesEntry) return;
+    if (!selectedModalities.length) {
+      setModalitiesError('Mantenha pelo menos uma modalidade vinculada ao CEPSI.');
+      return;
+    }
+    const triage = lastTriage(editingModalitiesEntry);
+    if (!triage) return;
+    try {
+      setModalitiesSaving(true);
+      const activeRefs = (triage.encaminhamentos ?? []).filter((referral) => referral.situacao !== 'CANCELADO');
+      const payload = selectedModalities.map((modalidade) => {
+        const existing = activeRefs.find((referral) => referral.modalidade === modalidade);
+        return {
+          modalidade,
+          estagiarioId: existing?.estagiario?.id ?? existing?.estagiarioId ?? null,
+          supervisorId: existing?.supervisor?.id ?? existing?.supervisorId ?? null,
+        };
+      });
+      await request(`/fila-espera/${encodeURIComponent(editingModalitiesEntry.id)}/triagem/modalidades`, {
+        method: 'PATCH',
+        body: JSON.stringify({ encaminhamentos: payload }),
+      });
+      const response = await request(`/fila-espera/${encodeURIComponent(editingModalitiesEntry.id)}`);
+      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+      setEditingModalitiesEntry(null);
+      setSuccess('Modalidades atualizadas. A decisão original da triagem foi preservada.');
+      await load();
+    } catch (e) {
+      setModalitiesError(e instanceof Error ? e.message : 'Não foi possível atualizar as modalidades.');
+    } finally {
+      setModalitiesSaving(false);
+    }
+  }
+
   function closeStage() {
-    if (stageLoading) return;
+    if (stageLoading || retificationSaving) return;
     setStageDetails(null);
     setStageError('');
+    setRetificationTarget(null);
+    setRetificationError('');
+  }
+
+  function openRetification(triage: Triage) {
+    setRetificationTarget(triage);
+    setRetificationDestination(triage.servicoDestino || '');
+    setRetificationReason(triage.motivoEncaminhamento || '');
+    setRetificationJustification('');
+    setRetificationError('');
+  }
+
+  async function saveRetification(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!stageDetails || !retificationTarget) return;
+    setRetificationError('');
+    if (!retificationJustification.trim()) {
+      setRetificationError('Informe a justificativa da retificação.');
+      return;
+    }
+    try {
+      setRetificationSaving(true);
+      await request(`/fila-espera/${encodeURIComponent(stageDetails.id)}/triagem/retificar`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          servicoDestino: retificationDestination.trim(),
+          motivoEncaminhamento: retificationReason.trim(),
+          motivoRetificacao: retificationJustification.trim(),
+        }),
+      });
+      const response = await request(`/fila-espera/${encodeURIComponent(stageDetails.id)}`);
+      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+      setRetificationTarget(null);
+      setSuccess('Retificação registrada. O conteúdo anterior foi preservado no histórico.');
+    } catch (e) {
+      setRetificationError(e instanceof Error ? e.message : 'Não foi possível retificar o encaminhamento.');
+    } finally {
+      setRetificationSaving(false);
+    }
   }
 
   function closeAssignment() {
@@ -396,7 +491,9 @@ export default function GestaoTriagensPage() {
     const historyEvents: StageTimelineEvent[] = (stageDetails.historico ?? [])
       .filter((item) => !['ENTRADA', 'TRIAGEM'].includes(item.campo || ''))
       .map((item) => {
-        const title = item.campo === 'EQUIPE'
+        const title = item.campo === 'RETIFICACAO_TRIAGEM'
+          ? 'Triagem externa retificada'
+          : item.campo === 'EQUIPE'
           ? 'Equipe do encaminhamento atualizada'
           : item.campo === 'ACOMPANHAMENTO'
             ? 'Acompanhamento atualizado'
@@ -711,7 +808,7 @@ export default function GestaoTriagensPage() {
 
                   {(stageDetails.triagens ?? []).some((triage) => triage.encaminhamentos?.length) && (
                     <section className="space-y-3">
-                      <div><h3 className="font-semibold text-slate-900">Encaminhamentos do CEPSI</h3><p className="mt-1 text-xs text-slate-500">Modalidades, equipe designada e situação registrada.</p></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold text-slate-900">Encaminhamentos do CEPSI</h3><p className="mt-1 text-xs text-slate-500">Modalidades, equipe designada e situação registrada.</p></div>{canManageTeam && lastTriage(stageDetails)?.resultado === 'PERMANECE_CEPSI' && <button type="button" onClick={() => openModalitiesEditor(stageDetails)} className={`${button} border border-sky-200 bg-white text-sky-800 hover:bg-sky-50`}>Editar modalidades</button>}</div>
                       {(stageDetails.triagens ?? []).flatMap((triage) => triage.encaminhamentos ?? []).map((referral) => (
                         <div key={referral.id} className="rounded-xl border border-slate-200 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -734,6 +831,11 @@ export default function GestaoTriagensPage() {
                         <div key={triage.id} className="mt-2 space-y-1 text-sm text-slate-700">
                           <p><strong>Serviço:</strong> {triage.servicoDestino || 'Não informado'}</p>
                           <p><strong>Motivo:</strong> {triage.motivoEncaminhamento || 'Não informado'}</p>
+                          {canManageTeam && (
+                            <button type="button" onClick={() => openRetification(triage)} className="mt-2 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-50">
+                              Retificar dados do encaminhamento
+                            </button>
+                          )}
                         </div>
                       ))}
                     </section>
@@ -770,6 +872,53 @@ export default function GestaoTriagensPage() {
               <button type="button" onClick={closeStage} disabled={stageLoading} className={`${button} border border-slate-200 text-slate-700 hover:bg-slate-50`}>Fechar</button>
             </div>
           </section>
+        </div>
+      )}
+
+      {editingModalitiesEntry && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/60 p-3 md:p-6">
+          <form onSubmit={saveModalities} className="w-full max-w-xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div><p className="text-xs font-bold uppercase tracking-wide text-sky-700">Permanência no CEPSI</p><h2 className="mt-1 text-lg font-bold text-slate-900">Gerenciar modalidades</h2><p className="mt-1 text-sm text-slate-500">A decisão de permanência será mantida. As modalidades removidas ficarão canceladas no histórico.</p></div>
+              <button type="button" onClick={() => setEditingModalitiesEntry(null)} disabled={modalitiesSaving} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={19} /></button>
+            </div>
+            <div className="space-y-2">
+              {MODALITIES.map((item) => (
+                <label key={item.value} className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3">
+                  <input type="checkbox" className="mt-1" checked={selectedModalities.includes(item.value)} onChange={(e) => setSelectedModalities((current) => e.target.checked ? [...current, item.value] : current.filter((value) => value !== item.value))} />
+                  <span><span className="block text-sm font-semibold text-slate-800">{item.label}</span><span className="block text-xs text-slate-500">{item.description}</span></span>
+                </label>
+              ))}
+            </div>
+            {modalitiesError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{modalitiesError}</div>}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button type="button" onClick={() => setEditingModalitiesEntry(null)} disabled={modalitiesSaving} className={`${button} border border-slate-200 text-slate-600`}>Cancelar</button>
+              <button type="submit" disabled={modalitiesSaving} className={`${button} bg-[#075078] text-white`}>{modalitiesSaving ? 'Salvando...' : 'Salvar modalidades'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {retificationTarget && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-3 md:p-6">
+          <form onSubmit={saveRetification} className="w-full max-w-xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-indigo-700">Auditoria da triagem</p>
+                <h2 className="mt-1 text-lg font-bold text-slate-900">Retificar encaminhamento externo</h2>
+                <p className="mt-1 text-sm text-slate-500">A decisão original não será apagada. A versão anterior ficará registrada.</p>
+              </div>
+              <button type="button" onClick={() => setRetificationTarget(null)} disabled={retificationSaving} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={19} /></button>
+            </div>
+            <label className="block text-sm font-semibold text-slate-700">Serviço de destino<input required className={input} value={retificationDestination} onChange={(e) => setRetificationDestination(e.target.value)} /></label>
+            <label className="block text-sm font-semibold text-slate-700">Motivo do encaminhamento<textarea required rows={3} className={input} value={retificationReason} onChange={(e) => setRetificationReason(e.target.value)} /></label>
+            <label className="block text-sm font-semibold text-slate-700">Justificativa da retificação<textarea required rows={3} className={input} value={retificationJustification} onChange={(e) => setRetificationJustification(e.target.value)} placeholder="Explique por que os dados precisam ser corrigidos." /></label>
+            {retificationError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{retificationError}</div>}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button type="button" onClick={() => setRetificationTarget(null)} disabled={retificationSaving} className={`${button} border border-slate-200 text-slate-600`}>Cancelar</button>
+              <button type="submit" disabled={retificationSaving} className={`${button} bg-indigo-700 text-white`}>{retificationSaving ? 'Salvando...' : 'Confirmar retificação'}</button>
+            </div>
+          </form>
         </div>
       )}
 

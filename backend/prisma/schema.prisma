@@ -164,6 +164,7 @@ model HistoricoSituacao {
   createdAt    DateTime     @default(now())
   filaEspera   FilaEspera   @relation(fields: [filaEsperaId], references: [id], onDelete: Cascade)
   autorNome             String?
+  autorId               Int?
   campo                 String?
   valorAnterior         String?
   valorNovo             String?
@@ -207,6 +208,7 @@ model Triagem {
   filaEspera               FilaEspera      @relation(fields: [filaEsperaId], references: [id], onDelete: Restrict)
   responsavel              User            @relation("ResponsavelTriagem", fields: [responsavelId], references: [id], onDelete: Restrict)
   encaminhamentos          EncaminhamentoCEPSI[]
+  retificacoes             RetificacaoTriagem[]
 
   @@index([filaEsperaId, dataTriagem])
   @@index([responsavelId, dataTriagem])
@@ -235,4 +237,25 @@ model EncaminhamentoCEPSI {
   @@index([estagiarioId])
   @@index([supervisorId])
   @@map("encaminhamentos_cepsi")
+}
+
+
+// Registro imutável de cada retificação de dados de uma triagem externa.
+model RetificacaoTriagem {
+  id                   String   @id @default(uuid()) @db.Uuid
+  triagemId            String   @db.Uuid
+  autorId              Int
+  autorNome            String
+  motivo               String
+  servicoDestinoAntes  String
+  motivoAntes          String
+  servicoDestinoDepois String
+  motivoDepois         String
+  createdAt            DateTime @default(now())
+
+  triagem Triagem @relation(fields: [triagemId], references: [id], onDelete: Restrict)
+
+  @@index([triagemId, createdAt])
+  @@index([autorId, createdAt])
+  @@map("retificacoes_triagem")
 }
