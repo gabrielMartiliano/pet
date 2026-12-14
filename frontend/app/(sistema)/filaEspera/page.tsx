@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '@/components/auth/auth-provider';
+import { PermissionGuard } from '@/components/auth/permission-guard';
 import {
   Search,
   Plus,
@@ -208,8 +210,17 @@ function daysInQueue(start: string, closed?: string | null): number {
   return Math.max(0, Math.floor((endDay - startDay) / 86400000));
 }
 
-function extractQueueEntries(response: any): Entry[] {
-  return Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
+function extractQueueEntries(response: unknown): Entry[] {
+  if (Array.isArray(response)) return response as Entry[];
+  if (
+    typeof response === 'object' &&
+    response !== null &&
+    'data' in response &&
+    Array.isArray((response as { data?: unknown }).data)
+  ) {
+    return (response as { data: Entry[] }).data;
+  }
+  return [];
 }
 
 function getLatestAttempt(attempts?: Attempt[]): Attempt | undefined {
@@ -218,32 +229,12 @@ function getLatestAttempt(attempts?: Attempt[]): Attempt | undefined {
   )[0];
 }
 
-function historyFieldLabel(field?: string | null, status?: string): string {
-  if (field === 'TRIAGEM') return 'Triagem';
-  if (field === 'SITUACAO') return 'Situação';
-  if (field === 'ACOMPANHAMENTO') return 'Acompanhamento';
-  if (field === 'ENTRADA') return 'Entrada na fila';
-  return status ? label(status) : 'Alteração';
-}
+function FilaEsperaContent() {
+  const { hasPermission } = useAuth();
+  const canCreateQueue = hasPermission('FILA_ESPERA', 'CRIAR');
+  const canEditQueue = hasPermission('FILA_ESPERA', 'EDITAR');
+  const canViewTriagens = hasPermission('TRIAGENS', 'VISUALIZAR');
 
-function formatHistoryValue(field: string | null | undefined, value?: string | null): string {
-  if (!value) return '—';
-  if (field === 'SITUACAO' || field === 'ENTRADA') return label(value);
-
-  if (field === 'ACOMPANHAMENTO') {
-    const [responsavel, retorno] = value.split('; retorno:');
-    if (retorno === undefined) return value;
-    const retornoTexto = retorno.trim();
-    const retornoFormatado = !retornoTexto || retornoTexto === 'não agendado'
-      ? 'não agendado'
-      : dateBR(retornoTexto);
-    return `${responsavel.trim()} · Próximo contato: ${retornoFormatado}`;
-  }
-
-  return value;
-}
-
-export default function FilaEsperaPage() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [stats, setStats] = useState<QueueStats | null>(null);
@@ -285,7 +276,7 @@ export default function FilaEsperaPage() {
   const [staffLoading, setStaffLoading] = useState(false);
   const [staffDropdownOpen, setStaffDropdownOpen] = useState(false);
 
-  const request = useCallback(async (path: string, init?: RequestInit) => {
+  const request = useCallback(async <T = unknown>(path: string, init?: RequestInit): Promise<T> => {
     if (!API_URL) throw new Error('NEXT_PUBLIC_BACKEND_URL não foi configurada.');
 
     const response = await fetch(`${API_URL}${path}`, {
@@ -314,7 +305,7 @@ export default function FilaEsperaPage() {
       throw new Error(message);
     }
 
-    return body as any;
+    return body as T;
   }, []);
 
 
@@ -324,12 +315,12 @@ export default function FilaEsperaPage() {
     try {
       const [queueResponse, peopleResponse, statsResponse] = await Promise.all([
         request('/fila-espera?limit=100'),
-        request('/pacientes?limit=100'),
-        request('/fila-espera/estatisticas').catch(() => null),
+        request<Patient[] | { data?: Patient[] }>('/pacientes?limit=100').catch(() => [] as Patient[]),
+        request<QueueStats | null>('/fila-espera/estatisticas').catch(() => null),
       ]);
       setEntries(extractQueueEntries(queueResponse));
       setPatients(Array.isArray(peopleResponse) ? peopleResponse : peopleResponse?.data ?? []);
-      setStats(statsResponse && typeof statsResponse === 'object' ? statsResponse : null);
+      setStats(statsResponse && typeof statsResponse === 'object' && !Array.isArray(statsResponse) ? statsResponse : null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível carregar a fila.');
     } finally {
@@ -340,10 +331,10 @@ export default function FilaEsperaPage() {
   const refreshEntries = useCallback(async () => {
     const [queueResponse, statsResponse] = await Promise.all([
       request('/fila-espera?limit=100'),
-      request('/fila-espera/estatisticas').catch(() => null),
+      request<QueueStats | null>('/fila-espera/estatisticas').catch(() => null),
     ]);
     setEntries(extractQueueEntries(queueResponse));
-    if (statsResponse && typeof statsResponse === 'object') setStats(statsResponse);
+    if (statsResponse && typeof statsResponse === 'object' && !Array.isArray(statsResponse)) setStats(statsResponse);
   }, [request]);
 
   const closeModal = useCallback(() => {
@@ -356,36 +347,45 @@ export default function FilaEsperaPage() {
   }, [saving]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [load]);
 
   useEffect(() => {
     if (modal !== 'followup') return;
     let cancelled = false;
-    setStaffLoading(true);
-    Promise.all(['COORDENADOR', 'SUPERVISOR', 'ESTAGIARIO'].map((funcao) =>
-      request(`/fila-espera/equipe?funcao=${funcao}`),
-    ))
-      .then((groups) => {
-        if (cancelled) return;
-        const unique = new Map<number, StaffOption>();
-        for (const person of groups.flat()) {
-          if (person && Number.isFinite(Number(person.id)) && person.nome) {
-            const id = Number(person.id);
-            const previous = unique.get(id);
-            unique.set(id, {
-              id,
-              nome: person.nome,
-              funcoes: [...new Set([...(previous?.funcoes ?? []), ...(person.funcoes ?? [])])],
-            });
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setStaffLoading(true);
+      return Promise.all(['COORDENADOR', 'SUPERVISOR', 'ESTAGIARIO'].map((funcao) =>
+        request(`/fila-espera/equipe?funcao=${funcao}`),
+      ))
+        .then((groups) => {
+          if (cancelled) return;
+          const unique = new Map<number, StaffOption>();
+          for (const person of groups.flat() as StaffOption[]) {
+            if (person && Number.isFinite(Number(person.id)) && person.nome) {
+              const id = Number(person.id);
+              const previous = unique.get(id);
+              unique.set(id, {
+                id,
+                nome: person.nome,
+                funcoes: [...new Set([...(previous?.funcoes ?? []), ...(person.funcoes ?? [])])],
+              });
+            }
           }
-        }
-        setFollowupStaff([...unique.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
-      })
-      .catch((e) => {
-        if (!cancelled) setModalError(e instanceof Error ? e.message : 'Não foi possível carregar os responsáveis.');
-      })
-      .finally(() => { if (!cancelled) setStaffLoading(false); });
+          setFollowupStaff([...unique.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+        })
+        .catch((e) => {
+          if (!cancelled) setModalError(e instanceof Error ? e.message : 'Não foi possível carregar os responsáveis.');
+        })
+        .finally(() => { if (!cancelled) setStaffLoading(false); });
+    });
     return () => { cancelled = true; };
   }, [modal, request]);
 
@@ -483,7 +483,10 @@ export default function FilaEsperaPage() {
       if (timelineType) params.set('tipo', timelineType);
       if (timelineFrom) params.set('de', timelineFrom);
       if (timelineTo) params.set('ate', timelineTo);
-      const response = await request(`/fila-espera/${encodeURIComponent(entryId)}/historico-completo?${params.toString()}`) as any;
+      const response = await request<{
+        data?: TimelineEvent[];
+        pagination?: { page?: number; totalPages?: number };
+      }>(`/fila-espera/${encodeURIComponent(entryId)}/historico-completo?${params.toString()}`);
       setTimeline((current) => append ? [...current, ...(response.data ?? [])] : (response.data ?? []));
       setTimelinePage(response.pagination?.page ?? page);
       setTimelinePages(response.pagination?.totalPages ?? 1);
@@ -509,7 +512,10 @@ export default function FilaEsperaPage() {
       const fullEntry = await request(`/fila-espera/${encodeURIComponent(entry.id)}`);
       if (detailRequestId.current === requestId) {
         setSelected(fullEntry as Entry);
-        const initialTimeline = await request(`/fila-espera/${encodeURIComponent(entry.id)}/historico-completo?page=1&limit=20`) as any;
+        const initialTimeline = await request<{
+          data?: TimelineEvent[];
+          pagination?: { page?: number; totalPages?: number };
+        }>(`/fila-espera/${encodeURIComponent(entry.id)}/historico-completo?page=1&limit=20`);
         if (detailRequestId.current === requestId) {
           setTimeline(initialTimeline.data ?? []);
           setTimelinePage(initialTimeline.pagination?.page ?? 1);
@@ -711,18 +717,22 @@ export default function FilaEsperaPage() {
             <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
             </button>
-            <Link href="/gestaoTriagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
-              <ClipboardCheck size={16} /> Gestão de triagens
-            </Link>
-            <button type="button" onClick={() => {
-              setModalError('');
-              setSuccess('');
-              setForm({ pacienteId: '', dataEntrada: today(), observacao: '' });
-              setPatientSearch('');
-              setCreateOpen(true);
-            }} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>
-              <Plus size={16} /> Adicionar à fila
-            </button>
+            {canViewTriagens && (
+              <Link href="/gestaoTriagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
+                <ClipboardCheck size={16} /> Gestão de triagens
+              </Link>
+            )}
+            {canCreateQueue && (
+              <button type="button" onClick={() => {
+                setModalError('');
+                setSuccess('');
+                setForm({ pacienteId: '', dataEntrada: today(), observacao: '' });
+                setPatientSearch('');
+                setCreateOpen(true);
+              }} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>
+                <Plus size={16} /> Adicionar à fila
+              </button>
+            )}
           </div>
         </header>
 
@@ -822,9 +832,13 @@ export default function FilaEsperaPage() {
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
                           <button type="button" title="Visualizar histórico" aria-label={`Visualizar histórico de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => void openDetails(entry)} className="rounded-md p-2 text-slate-500 hover:bg-sky-50 hover:text-sky-700"><History size={17} /></button>
-                          <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar contato'} aria-label={`Registrar contato de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('contact', entry)} className="rounded-md p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"><Phone size={17} /></button>
-                          <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Acompanhamento'} aria-label={`Acompanhamento de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('followup', entry)} className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"><UserRound size={17} /></button>
-                          <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar desistência ou cancelamento'} aria-label={`Alterar situação de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('status', entry)} className="rounded-md p-2 text-slate-500 hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-40"><ArrowRightLeft size={17} /></button>
+                          {canEditQueue && (
+                            <>
+                              <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar contato'} aria-label={`Registrar contato de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('contact', entry)} className="rounded-md p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"><Phone size={17} /></button>
+                              <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Acompanhamento'} aria-label={`Acompanhamento de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('followup', entry)} className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"><UserRound size={17} /></button>
+                              <button type="button" disabled={isClosed} title={isClosed ? 'Registro encerrado' : 'Registrar desistência ou cancelamento'} aria-label={`Alterar situação de ${entry.paciente?.nomeCompleto ?? 'paciente'}`} onClick={() => showAction('status', entry)} className="rounded-md p-2 text-slate-500 hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-40"><ArrowRightLeft size={17} /></button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1020,9 +1034,9 @@ export default function FilaEsperaPage() {
                 <p className="text-sm text-slate-500">Defina quem acompanha este registro e quando deverá ocorrer o próximo contato. Para remover o agendamento, deixe a data vazia.</p>
                 <div className="relative">
                   <label htmlFor="followup-responsavel" className="block text-sm font-semibold">Responsável pelo acompanhamento</label>
-                  <input id="followup-responsavel" autoComplete="off" className={input} value={followup.responsavelNome} onFocus={() => setStaffDropdownOpen(true)} onChange={(event) => { setFollowup((current) => ({ ...current, responsavelNome: event.target.value })); setStaffDropdownOpen(true); }} placeholder="Digite para buscar um funcionário" aria-autocomplete="list" aria-expanded={staffDropdownOpen} />
+                  <input id="followup-responsavel" role="combobox" aria-controls="followup-responsavel-listbox" autoComplete="off" className={input} value={followup.responsavelNome} onFocus={() => setStaffDropdownOpen(true)} onChange={(event) => { setFollowup((current) => ({ ...current, responsavelNome: event.target.value })); setStaffDropdownOpen(true); }} placeholder="Digite para buscar um funcionário" aria-autocomplete="list" aria-expanded={staffDropdownOpen} />
                   {staffDropdownOpen && (
-                    <div role="listbox" aria-label="Funcionários encontrados" className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                    <div id="followup-responsavel-listbox" role="listbox" aria-label="Funcionários encontrados" className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
                       {staffLoading ? (
                         <p className="px-3 py-2 text-sm text-slate-500">Carregando funcionários...</p>
                       ) : matchingFollowupStaff.length ? matchingFollowupStaff.map((person) => (
@@ -1048,5 +1062,13 @@ export default function FilaEsperaPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function FilaEsperaPage() {
+  return (
+    <PermissionGuard modulo="FILA_ESPERA" acao="VISUALIZAR">
+      <FilaEsperaContent />
+    </PermissionGuard>
   );
 }

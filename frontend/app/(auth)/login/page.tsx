@@ -34,9 +34,9 @@ export default function LoginPage() {
       });
 
       const raw = await response.text();
-      let data: any = {};
+      let data: { message?: string | string[] } = {};
       try {
-        data = raw ? JSON.parse(raw) : {};
+        data = raw ? (JSON.parse(raw) as { message?: string | string[] }) : {};
       } catch {
         data = { message: raw };
       }
@@ -48,8 +48,17 @@ export default function LoginPage() {
         throw new Error(message || "Não foi possível entrar. Verifique suas credenciais.");
       }
 
+      const nextParam =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      const safeNext =
+        nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")
+          ? nextParam
+          : "/";
+
       router.refresh();
-      router.push("/");
+      router.push(safeNext);
     } catch (error) {
       setErrorMsg(
         error instanceof Error

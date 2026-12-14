@@ -1,18 +1,36 @@
-
 "use client";
 
-import {
-  Menu,
-  Bell,
-  UserRound,
-  ChevronDown,
-} from "lucide-react";
+import { useState } from "react";
+import { LogOut, Menu, ShieldCheck, UserRound } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { ACCESS_ROLE_LABEL, USER_FUNCTION_LABEL } from "@/lib/auth";
 
 interface TopbarProps {
   onMenuClick: () => void;
 }
 
 export function Topbar({ onMenuClick }: TopbarProps) {
+  const { user, loading, logout } = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    await logout();
+  };
+
+  const subtitle = user
+    ? [
+        ACCESS_ROLE_LABEL[user.accessRole],
+        user.perfil?.nome,
+        ...(user.funcoes?.map((f) => USER_FUNCTION_LABEL[f]) ?? []),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : loading
+      ? "Carregando sessão..."
+      : "Sessão indisponível";
+
   return (
     <header className="app-topbar">
       <div className="topbar-left">
@@ -31,20 +49,33 @@ export function Topbar({ onMenuClick }: TopbarProps) {
       </div>
 
       <div className="topbar-right">
-        
-
         <div className="topbar-profile">
           <div className="profile-avatar">
-            <UserRound size={19} />
+            {user?.accessRole === "ADMIN" ? (
+              <ShieldCheck size={19} />
+            ) : (
+              <UserRound size={19} />
+            )}
           </div>
 
           <div className="profile-info">
-            <strong>Colaborador</strong>
-            <span>Usuário do sistema</span>
+            <strong>{user?.nome ?? "Colaborador"}</strong>
+            <span>{subtitle}</span>
           </div>
-
-          <ChevronDown size={16} />
         </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          disabled={loggingOut}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-60"
+          title="Sair do sistema"
+        >
+          <LogOut size={14} />
+          <span className="hidden sm:inline">
+            {loggingOut ? "Saindo..." : "Sair"}
+          </span>
+        </button>
       </div>
     </header>
   );

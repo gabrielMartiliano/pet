@@ -1,7 +1,4 @@
-import {
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
@@ -20,6 +17,21 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
+      include: {
+        perfil: {
+          select: {
+            id: true,
+            nome: true,
+            ativo: true,
+            permissoes: {
+              select: {
+                modulo: true,
+                acao: true,
+              },
+            },
+          },
+        },
+      },
     });
 
     // Resposta genérica para não revelar se uma conta existe.
@@ -42,9 +54,7 @@ export class AuthService {
     if (!passwordMatches) {
       const nextAttempts = user.loginAttempts + 1;
       const lockedUntil =
-        nextAttempts >= 5
-          ? new Date(Date.now() + 10 * 60 * 1000)
-          : null;
+        nextAttempts >= 5 ? new Date(Date.now() + 10 * 60 * 1000) : null;
 
       await this.prisma.user.update({
         where: { id: user.id },
@@ -65,11 +75,12 @@ export class AuthService {
       },
     });
 
-    // Perfil e funções não vão no token: são lidos novamente do banco
-    // pela JwtStrategy em cada requisição autenticada.
+    // Perfil, funções e permissões não vão no token: são lidos novamente
+    // do banco pela JwtStrategy em cada requisição autenticada.
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       email: user.email,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     return {
@@ -80,6 +91,15 @@ export class AuthService {
         email: user.email,
         accessRole: user.accessRole,
         funcoes: user.funcoes,
+        ativo: user.ativo,
+        perfil: user.perfil
+          ? {
+              id: user.perfil.id,
+              nome: user.perfil.nome,
+              ativo: user.perfil.ativo,
+            }
+          : null,
+        permissoes: user.perfil?.ativo ? user.perfil.permissoes : [],
       },
     };
   }

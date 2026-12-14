@@ -1,5 +1,9 @@
 import { IsEmail, IsNotEmpty, Matches, MinLength } from 'class-validator';
-
+import {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_POLICY_MESSAGE,
+  PASSWORD_REGEX,
+} from '../password-policy';
 
 export class LoginDto {
   @IsEmail({}, { message: 'Por favor, forneça um endereço de e-mail válido.' })
@@ -7,9 +11,11 @@ export class LoginDto {
   email!: string;
 
   @IsNotEmpty({ message: 'A senha é obrigatória.' })
-  @MinLength(6, { message: 'A senha deve conter pelo menos 6 caracteres.' })
-  @Matches(/((?=.*\d)|(?=.*\W+))(?![.\n])(?=.*[A-Z])(?=.*[a-z]).*$/, {
-    message: 'A senha deve conter pelo menos uma letra maiúscula, uma minúscula, um número e um caractere especial.',
+  @MinLength(PASSWORD_MIN_LENGTH, {
+    message: 'A senha deve conter pelo menos 6 caracteres.',
+  })
+  @Matches(PASSWORD_REGEX, {
+    message: PASSWORD_POLICY_MESSAGE,
   })
   password!: string;
 }
