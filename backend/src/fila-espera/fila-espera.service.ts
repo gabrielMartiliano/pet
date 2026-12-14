@@ -17,6 +17,43 @@ import { CreateTentativaContatoDto } from './dto/create-tentativa-contato.dto';
 import { RegistrarTriagemDto } from './dto/registrar-triagem.dto';
 import { UpdateAcompanhamentoDto } from './dto/update-acompanhamento.dto';
 import { UpdateEquipeEncaminhamentoDto } from './dto/update-equipe-encaminhamento.dto';
+import { RetificarTriagemDto } from './dto/retificar-triagem.dto';
+import { AtualizarModalidadesDto } from './dto/atualizar-modalidades.dto';
+
+type AuditActor = { id: number; nome: string };
+
+const FUSO_CEPSI = 'America/Araguaina';
+
+function dateKeyInCepsiTimezone(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO_CEPSI,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function parseTriageCalendarDate(value: string): { key: string; date: Date } | null {
+  let key: string;
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    const calendarDate = new Date(Date.UTC(year, month - 1, day));
+    if (!year || !month || !day || calendarDate.toISOString().slice(0, 10) !== value) {
+      return null;
+    }
+    key = value;
+  } else {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return null;
+    key = dateKeyInCepsiTimezone(parsed);
+  }
+
+  // Meio-dia UTC representa a data sem deslocá-la para o dia anterior/seguinte.
+  return { key, date: new Date(`${key}T12:00:00.000Z`) };
+}
 
 const SITUACOES_TERMINAIS: SituacaoFila[] = [
   'DESISTIU',
@@ -43,7 +80,7 @@ const INCLUDE_TRIAGEM_RESUMO = {
 export class FilaEsperaService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(dto: CreateFilaEsperaDto) {
+  async create(dto: CreateFilaEsperaDto, actor: AuditActor) {
     return this.prisma.$transaction(async (tx) => {
       const paciente = await tx.patient.findUnique({
         where: { id: dto.pacienteId },
@@ -89,6 +126,8 @@ export class FilaEsperaService {
           campo: 'ENTRADA',
           valorNovo: 'AGUARDANDO_TRIAGEM',
           motivo: 'Paciente incluído na fila e aguardando triagem.',
+          autorId: actor.id,
+          autorNome: actor.nome,
         },
       });
 
@@ -192,7 +231,7 @@ export class FilaEsperaService {
     });
   }
 
-  async registrarTriagem(id: string, dto: RegistrarTriagemDto) {
+  async registrarTriagem(id: string, dto: RegistrarTriagemDto, actor: AuditActor) {
     return this.prisma.$transaction(async (tx) => {
       const entry = await tx.filaEspera.findUnique({
         where: { id },
@@ -208,13 +247,18 @@ export class FilaEsperaService {
         throw new BadRequestException('Somente pacientes aguardando triagem podem receber uma nova triagem.');
       }
 
-      const dataTriagem = new Date(dto.dataTriagem);
-      if (Number.isNaN(dataTriagem.getTime()) || dataTriagem > new Date()) {
+      const triageDate = parseTriageCalendarDate(dto.dataTriagem);
+      if (!triageDate) {
         throw new BadRequestException('A data da triagem deve ser válida e não pode estar no futuro.');
       }
-      if (dataTriagem < entry.dataEntrada) {
+      const todayKey = dateKeyInCepsiTimezone(new Date());
+      if (triageDate.key > todayKey) {
+        throw new BadRequestException('A data da triagem deve ser válida e não pode estar no futuro.');
+      }
+      if (triageDate.key < dateKeyInCepsiTimezone(entry.dataEntrada)) {
         throw new BadRequestException('A data da triagem não pode ser anterior à entrada do paciente na fila.');
       }
+      const dataTriagem = triageDate.date;
 
       const responsavel = await tx.user.findUnique({
         where: { id: dto.responsavelId },
@@ -385,7 +429,8 @@ export class FilaEsperaService {
           valorAnterior: 'AGUARDANDO_TRIAGEM',
           valorNovo: resultExternal ? 'ENCAMINHAMENTO_EXTERNO' : 'PERMANECE_CEPSI',
           motivo: motivoHistorico,
-          autorNome: responsavel.nome,
+          autorNome: actor.nome,
+          autorId: actor.id,
         },
       });
 
@@ -413,9 +458,221 @@ export class FilaEsperaService {
     });
   }
 
+  async atualizarModalidadesCEPSI(
+    filaEsperaId: string,
+    dto: AtualizarModalidadesDto,
+    actor: AuditActor,
+  ) {
+    const modalidades = dto.encaminhamentos ?? [];
+    const codigos = modalidades.map((item) => item.modalidade);
+    if (!modalidades.length || new Set(codigos).size !== codigos.length) {
+      throw new BadRequestException('Selecione ao menos uma modalidade, sem repetir opções.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const triagem = await tx.triagem.findFirst({
+        where: { filaEsperaId, resultado: 'PERMANECE_CEPSI' },
+        orderBy: { dataTriagem: 'desc' },
+        include: { encaminhamentos: true, filaEspera: { select: { situacao: true, pacienteId: true } } },
+      });
+      if (!triagem) throw new NotFoundException('Triagem de permanência no CEPSI não encontrada.');
+      if (SITUACOES_TERMINAIS.includes(triagem.filaEspera.situacao)) {
+        throw new BadRequestException('Não é possível alterar modalidades de uma entrada encerrada.');
+      }
+
+      const equipeValidada: Array<{
+        modalidade: ModalidadeCEPSI;
+        estagiarioId: number | null;
+        estagiarioNomeSnapshot: string | null;
+        supervisorId: number | null;
+        supervisorNomeSnapshot: string | null;
+      }> = [];
+
+      for (const item of modalidades) {
+        const temEstagiario = item.estagiarioId != null;
+        const temSupervisor = item.supervisorId != null;
+        if (temEstagiario !== temSupervisor) {
+          throw new BadRequestException('Para designar a equipe, selecione estagiário e supervisor juntos.');
+        }
+
+        let estagiario: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
+        let supervisor: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
+        if (temEstagiario) {
+          estagiario = await tx.user.findUnique({
+            where: { id: item.estagiarioId! },
+            select: { id: true, nome: true, funcoes: true, ativo: true },
+          });
+          if (!estagiario?.ativo || !estagiario.funcoes.includes('ESTAGIARIO')) {
+            throw new BadRequestException('Estagiário inválido ou inativo.');
+          }
+        }
+        if (temSupervisor) {
+          supervisor = await tx.user.findUnique({
+            where: { id: item.supervisorId! },
+            select: { id: true, nome: true, funcoes: true, ativo: true },
+          });
+          if (!supervisor?.ativo || !supervisor.funcoes.includes('SUPERVISOR')) {
+            throw new BadRequestException('Supervisor inválido ou inativo.');
+          }
+        }
+        equipeValidada.push({
+          modalidade: item.modalidade,
+          estagiarioId: estagiario?.id ?? null,
+          estagiarioNomeSnapshot: estagiario?.nome ?? null,
+          supervisorId: supervisor?.id ?? null,
+          supervisorNomeSnapshot: supervisor?.nome ?? null,
+        });
+      }
+
+      const current = triagem.encaminhamentos;
+      const currentActive = current.filter((item) => item.situacao !== 'CANCELADO');
+      const currentLabels = currentActive.map((item) => item.modalidade).sort().join(', ');
+      const newLabels = equipeValidada.map((item) => item.modalidade).sort().join(', ');
+
+      for (const item of equipeValidada) {
+        const existing = current.find((ref) => ref.modalidade === item.modalidade);
+        if (existing && !['AGUARDANDO_VAGA', 'AGUARDANDO_ATENDIMENTO', 'CANCELADO'].includes(existing.situacao)) {
+          throw new BadRequestException('Uma modalidade que já iniciou atendimento ou foi finalizada não pode ser alterada.');
+        }
+        const situation = item.estagiarioId && item.supervisorId ? 'AGUARDANDO_ATENDIMENTO' : 'AGUARDANDO_VAGA';
+        if (existing) {
+          await tx.encaminhamentoCEPSI.update({
+            where: { id: existing.id },
+            data: {
+              situacao: situation,
+              estagiarioId: item.estagiarioId,
+              estagiarioNomeSnapshot: item.estagiarioNomeSnapshot,
+              supervisorId: item.supervisorId,
+              supervisorNomeSnapshot: item.supervisorNomeSnapshot,
+            },
+          });
+        } else {
+          await tx.encaminhamentoCEPSI.create({
+            data: { triagemId: triagem.id, ...item, situacao: situation },
+          });
+        }
+      }
+
+      const requested = new Set(codigos);
+      for (const existing of current) {
+        if (!requested.has(existing.modalidade) && !['AGUARDANDO_VAGA', 'AGUARDANDO_ATENDIMENTO', 'CANCELADO'].includes(existing.situacao)) {
+          throw new BadRequestException('Não é possível remover uma modalidade que já iniciou atendimento ou foi finalizada.');
+        }
+        if (!requested.has(existing.modalidade) && ['AGUARDANDO_VAGA', 'AGUARDANDO_ATENDIMENTO'].includes(existing.situacao)) {
+          await tx.encaminhamentoCEPSI.update({
+            where: { id: existing.id },
+            data: { situacao: 'CANCELADO' },
+          });
+        }
+      }
+
+      const active = await tx.encaminhamentoCEPSI.findMany({
+        where: { triagemId: triagem.id, situacao: { not: 'CANCELADO' } },
+        select: { situacao: true },
+      });
+      const waiting = active.some((item) => item.situacao === 'AGUARDANDO_VAGA');
+      const filaSituacao: SituacaoFila = waiting ? 'AGUARDANDO_VAGA' : 'TRIAGEM_REALIZADA';
+      await tx.filaEspera.update({ where: { id: filaEsperaId }, data: { situacao: filaSituacao } });
+      await tx.patient.update({
+        where: { id: triagem.filaEspera.pacienteId },
+        data: { status: waiting ? 'AGUARDANDO_VAGA' : 'AGUARDANDO_ATENDIMENTO' },
+      });
+      await tx.historicoSituacao.create({
+        data: {
+          filaEsperaId,
+          situacao: filaSituacao,
+          campo: 'MODALIDADES',
+          valorAnterior: currentLabels || '—',
+          valorNovo: newLabels,
+          motivo: 'Modalidades de permanência no CEPSI atualizadas.',
+          autorId: actor.id,
+          autorNome: actor.nome,
+        },
+      });
+
+      return tx.triagem.findUnique({
+        where: { id: triagem.id },
+        include: { encaminhamentos: { include: {
+          estagiario: { select: { id: true, nome: true } },
+          supervisor: { select: { id: true, nome: true } },
+        } } },
+      });
+    });
+  }
+
+  async retificarTriagemExterna(
+    filaEsperaId: string,
+    dto: RetificarTriagemDto,
+    actor: AuditActor,
+  ) {
+    const destinoNovo = dto.servicoDestino.trim();
+    const motivoNovo = dto.motivoEncaminhamento.trim();
+    const motivoRetificacao = dto.motivoRetificacao.trim();
+    if (!destinoNovo || !motivoNovo || !motivoRetificacao) {
+      throw new BadRequestException('Informe o serviço, o motivo do encaminhamento e a justificativa da retificação.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const fila = await tx.filaEspera.findUnique({
+        where: { id: filaEsperaId },
+        select: { id: true, situacao: true },
+      });
+      if (!fila) throw new NotFoundException('Registro da fila não encontrado.');
+      if (fila.situacao !== 'ENCAMINHADO_OUTRO_SERVICO') {
+        throw new BadRequestException('A retificação de encaminhamento externo só pode ser feita em uma entrada encaminhada.');
+      }
+
+      const triagem = await tx.triagem.findFirst({
+        where: { filaEsperaId, resultado: 'ENCAMINHAMENTO_EXTERNO' },
+        orderBy: { dataTriagem: 'desc' },
+      });
+      if (!triagem) throw new NotFoundException('Triagem externa não encontrada.');
+
+      await tx.retificacaoTriagem.create({
+        data: {
+          triagemId: triagem.id,
+          autorId: actor.id,
+          autorNome: actor.nome,
+          motivo: motivoRetificacao,
+          servicoDestinoAntes: triagem.servicoDestino || '',
+          motivoAntes: triagem.motivoEncaminhamento || '',
+          servicoDestinoDepois: destinoNovo,
+          motivoDepois: motivoNovo,
+        },
+      });
+
+      const updated = await tx.triagem.update({
+        where: { id: triagem.id },
+        data: {
+          servicoDestino: destinoNovo,
+          motivoEncaminhamento: motivoNovo,
+        },
+        include: {
+          responsavel: { select: { id: true, nome: true } },
+          retificacoes: { orderBy: { createdAt: 'desc' } },
+        },
+      });
+
+      await tx.historicoSituacao.create({
+        data: {
+          filaEsperaId,
+          situacao: fila.situacao,
+          campo: 'RETIFICACAO_TRIAGEM',
+          valorAnterior: `${triagem.servicoDestino || '—'} — ${triagem.motivoEncaminhamento || '—'}`,
+          valorNovo: `${destinoNovo} — ${motivoNovo}`,
+          motivo: motivoRetificacao,
+          autorId: actor.id,
+          autorNome: actor.nome,
+        },
+      });
+      return updated;
+    });
+  }
+
   async atualizarEquipeEncaminhamento(
     encaminhamentoId: string,
     dto: UpdateEquipeEncaminhamentoDto,
+    actor: AuditActor,
   ) {
     const atual = await this.prisma.encaminhamentoCEPSI.findUnique({
       where: { id: encaminhamentoId },
@@ -506,6 +763,8 @@ export class FilaEsperaService {
           valorAnterior: `${atual.estagiarioNomeSnapshot || 'Sem estagiário'} / ${atual.supervisorNomeSnapshot || 'Sem supervisor'}`,
           valorNovo: `${estagiario?.nome || 'Sem estagiário'} / ${supervisor?.nome || 'Sem supervisor'}`,
           motivo: 'Equipe do encaminhamento interno atualizada.',
+          autorId: actor.id,
+          autorNome: actor.nome,
         },
       });
       if (atual.triagem.filaEspera.situacao !== novaSituacaoFila) {
@@ -517,6 +776,8 @@ export class FilaEsperaService {
             valorAnterior: atual.triagem.filaEspera.situacao,
             valorNovo: novaSituacaoFila,
             motivo: 'Situação resumida atualizada após a designação da equipe.',
+            autorId: actor.id,
+            autorNome: actor.nome,
           },
         });
       }
@@ -531,7 +792,7 @@ export class FilaEsperaService {
     });
   }
 
-  async updateSituacao(id: string, dto: UpdateSituacaoDto) {
+  async updateSituacao(id: string, dto: UpdateSituacaoDto, actor: AuditActor) {
     // Mudanças clínicas/de fluxo não são feitas por um seletor genérico.
     // Triagem, agenda e encerramento devem ter ações próprias e rastreáveis.
     const novaSituacao = dto.situacao as SituacaoFila;
@@ -580,13 +841,15 @@ export class FilaEsperaService {
           valorAnterior: entry.situacao,
           valorNovo: novaSituacao,
           motivo: dto.motivoSaida?.trim() || dto.observacao?.trim() || null,
+          autorId: actor.id,
+          autorNome: actor.nome,
         },
       });
     });
     return this.findOne(id);
   }
 
-  async updateAcompanhamento(id: string, dto: UpdateAcompanhamentoDto) {
+  async updateAcompanhamento(id: string, dto: UpdateAcompanhamentoDto, actor: AuditActor) {
     const entry = await this.prisma.filaEspera.findUnique({
       where: { id },
       select: { id: true, situacao: true, responsavelNome: true, proximoContatoEm: true },
@@ -617,13 +880,15 @@ export class FilaEsperaService {
           valorAnterior: `${entry.responsavelNome || 'Sem responsável'}; retorno:${entry.proximoContatoEm?.toISOString() || 'não agendado'}`,
           valorNovo: `${dto.responsavelNome?.trim() || 'Sem responsável'}; retorno:${proximoContatoEm?.toISOString() || 'não agendado'}`,
           motivo: 'Acompanhamento atualizado.',
+          autorId: actor.id,
+          autorNome: actor.nome,
         },
       });
     });
     return this.findOne(id);
   }
 
-  async addTentativa(id: string, dto: CreateTentativaContatoDto) {
+  async addTentativa(id: string, dto: CreateTentativaContatoDto, actor: AuditActor) {
     const entry = await this.prisma.filaEspera.findUnique({
       where: { id },
       select: { id: true, pacienteId: true, situacao: true },
@@ -632,18 +897,37 @@ export class FilaEsperaService {
     if (SITUACOES_TERMINAIS.includes(entry.situacao)) {
       throw new BadRequestException('Não é possível registrar contato em uma entrada encerrada.');
     }
-    const dataContato = dto.dataContato ? new Date(dto.dataContato) : new Date();
-    const proximoContatoEm = dto.proximoContatoEm ? new Date(dto.proximoContatoEm) : null;
-    if (Number.isNaN(dataContato.getTime())) {
+    // Datas de input type=date representam dias do calendário, não instantes UTC.
+    // Compare pelo fuso do CEPSI para evitar diferenças entre o servidor (UTC)
+    // e Palmas/Araguaína.
+    const dataContatoKey = dto.dataContato
+      ? (/^\d{4}-\d{2}-\d{2}$/.test(dto.dataContato)
+          ? dto.dataContato
+          : dateKeyInCepsiTimezone(new Date(dto.dataContato)))
+      : dateKeyInCepsiTimezone(new Date());
+    const dataContato = dto.dataContato
+      ? new Date(`${dataContatoKey}T12:00:00-03:00`)
+      : new Date();
+    const proximoContatoKey = dto.proximoContatoEm
+      ? (/^\d{4}-\d{2}-\d{2}$/.test(dto.proximoContatoEm)
+          ? dto.proximoContatoEm
+          : dateKeyInCepsiTimezone(new Date(dto.proximoContatoEm)))
+      : null;
+    const proximoContatoEm = proximoContatoKey
+      ? new Date(`${proximoContatoKey}T12:00:00-03:00`)
+      : null;
+
+    if (Number.isNaN(dataContato.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(dataContatoKey)) {
       throw new BadRequestException('Data do contato inválida.');
     }
-    if (dataContato > new Date()) {
+    const hojeCepsi = dateKeyInCepsiTimezone(new Date());
+    if (dataContatoKey > hojeCepsi) {
       throw new BadRequestException('A data do contato não pode estar no futuro.');
     }
-    if (proximoContatoEm && Number.isNaN(proximoContatoEm.getTime())) {
+    if (proximoContatoEm && (Number.isNaN(proximoContatoEm.getTime()) || !proximoContatoKey)) {
       throw new BadRequestException('Data do próximo contato inválida.');
     }
-    if (proximoContatoEm && proximoContatoEm < dataContato) {
+    if (proximoContatoKey && proximoContatoKey < dataContatoKey) {
       throw new BadRequestException('O próximo contato não pode ser anterior à data do contato registrado.');
     }
 
@@ -655,6 +939,7 @@ export class FilaEsperaService {
           dataContato,
           proximoContatoEm,
           observacao: dto.observacao?.trim() || null,
+          autorNome: actor.nome,
         },
       });
 
@@ -683,6 +968,8 @@ export class FilaEsperaService {
             valorAnterior: entry.situacao,
             valorNovo: 'DESISTIU',
             motivo,
+            autorId: actor.id,
+            autorNome: actor.nome,
           },
         });
       } else {

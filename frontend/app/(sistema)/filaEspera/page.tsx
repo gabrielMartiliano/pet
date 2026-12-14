@@ -20,6 +20,12 @@ import {
   Check,
 } from 'lucide-react';
 
+type StaffOption = {
+  id: number;
+  nome: string;
+  funcoes?: string[];
+};
+
 type Patient = {
   id: string;
   nomeCompleto: string;
@@ -254,6 +260,9 @@ export default function FilaEsperaPage() {
   const [nextStatus, setNextStatus] = useState('AGUARDANDO_TRIAGEM');
   const [reason, setReason] = useState('');
   const [followup, setFollowup] = useState({ responsavelNome: '', proximoContatoEm: '' });
+  const [followupStaff, setFollowupStaff] = useState<StaffOption[]>([]);
+  const [staffLoading, setStaffLoading] = useState(false);
+  const [staffDropdownOpen, setStaffDropdownOpen] = useState(false);
 
   const request = useCallback(async (path: string, init?: RequestInit) => {
     if (!API_URL) throw new Error('NEXT_PUBLIC_BACKEND_URL não foi configurada.');
@@ -329,6 +338,39 @@ export default function FilaEsperaPage() {
     void load();
   }, [load]);
 
+  // Reutiliza a rota já existente no backend para montar o autocomplete.
+  // A busca agrega coordenadores, supervisores e estagiários sem duplicar pessoas
+  // que possuem mais de uma função.
+  useEffect(() => {
+    if (modal !== 'followup') return;
+    let cancelled = false;
+    setStaffLoading(true);
+    Promise.all(['COORDENADOR', 'SUPERVISOR', 'ESTAGIARIO'].map((funcao) =>
+      request(`/fila-espera/equipe?funcao=${funcao}`),
+    ))
+      .then((groups) => {
+        if (cancelled) return;
+        const unique = new Map<number, StaffOption>();
+        for (const person of groups.flat()) {
+          if (person && Number.isFinite(Number(person.id)) && person.nome) {
+            const id = Number(person.id);
+            const previous = unique.get(id);
+            unique.set(id, {
+              id,
+              nome: person.nome,
+              funcoes: [...new Set([...(previous?.funcoes ?? []), ...(person.funcoes ?? [])])],
+            });
+          }
+        }
+        setFollowupStaff([...unique.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+      })
+      .catch((e) => {
+        if (!cancelled) setModalError(e instanceof Error ? e.message : 'Não foi possível carregar os responsáveis.');
+      })
+      .finally(() => { if (!cancelled) setStaffLoading(false); });
+    return () => { cancelled = true; };
+  }, [modal, request]);
+
   // Fecha a janela com Esc, sem interromper uma gravação em andamento.
   useEffect(() => {
     if (!modal && !createOpen) return;
@@ -378,6 +420,11 @@ export default function FilaEsperaPage() {
       patient.telefoneCelular,
     ].filter(Boolean).join(' ').toLowerCase().includes(term)).slice(0, 10);
   }, [patients, patientSearch]);
+
+  const matchingFollowupStaff = useMemo(() => {
+    const term = followup.responsavelNome.trim().toLocaleLowerCase('pt-BR');
+    return followupStaff.filter((person) => !term || person.nome.toLocaleLowerCase('pt-BR').includes(term)).slice(0, 8);
+  }, [followupStaff, followup.responsavelNome]);
 
   const chosenPatient = patients.find((patient) => patient.id === form.pacienteId);
   const activeEntries = entries.filter((entry) => !TERMINAIS.includes(entry.situacao));
@@ -613,7 +660,7 @@ export default function FilaEsperaPage() {
             <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
             </button>
-            <Link href="/gestaoTriagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
+            <Link href="/gestao-triagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
               <ClipboardCheck size={16} /> Gestão de triagens
             </Link>
             <button type="button" onClick={() => {
@@ -901,7 +948,25 @@ export default function FilaEsperaPage() {
             {modal === 'followup' && (
               <form onSubmit={saveFollowup} className="mt-5 space-y-4">
                 <p className="text-sm text-slate-500">Defina quem acompanha este registro e quando deverá ocorrer o próximo contato. Para remover o agendamento, deixe a data vazia.</p>
-                <label className="block text-sm font-semibold">Responsável pelo acompanhamento<input className={input} value={followup.responsavelNome} onChange={(event) => setFollowup((current) => ({ ...current, responsavelNome: event.target.value }))} placeholder="Nome do funcionário responsável" /></label>
+                <div className="relative">
+                  <label htmlFor="followup-responsavel" className="block text-sm font-semibold">Responsável pelo acompanhamento</label>
+                  <input id="followup-responsavel" autoComplete="off" className={input} value={followup.responsavelNome} onFocus={() => setStaffDropdownOpen(true)} onChange={(event) => { setFollowup((current) => ({ ...current, responsavelNome: event.target.value })); setStaffDropdownOpen(true); }} placeholder="Digite para buscar um funcionário" aria-autocomplete="list" aria-expanded={staffDropdownOpen} />
+                  {staffDropdownOpen && (
+                    <div role="listbox" aria-label="Funcionários encontrados" className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                      {staffLoading ? (
+                        <p className="px-3 py-2 text-sm text-slate-500">Carregando funcionários...</p>
+                      ) : matchingFollowupStaff.length ? matchingFollowupStaff.map((person) => (
+                        <button key={person.id} type="button" role="option" aria-selected={followup.responsavelNome === person.nome} onMouseDown={(event) => event.preventDefault()} onClick={() => { setFollowup((current) => ({ ...current, responsavelNome: person.nome })); setStaffDropdownOpen(false); }} className="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-sky-50 focus:bg-sky-50">
+                          <span className="block font-medium">{person.nome}</span>
+                          {person.funcoes?.length ? <span className="text-xs text-slate-500">{person.funcoes.join(' · ')}</span> : null}
+                        </button>
+                      )) : (
+                        <p className="px-3 py-2 text-sm text-slate-500">Nenhum funcionário encontrado.</p>
+                      )}
+                    </div>
+                  )}
+                  <p className="mt-1 text-xs font-normal text-slate-500">Selecione uma pessoa da lista ou informe outro nome.</p>
+                </div>
                 <label className="block text-sm font-semibold">Próximo contato previsto<input type="date" min={today()} className={input} value={followup.proximoContatoEm} onChange={(event) => setFollowup((current) => ({ ...current, proximoContatoEm: event.target.value }))} /></label>
                 <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                   <button type="button" onClick={closeModal} disabled={saving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button>
