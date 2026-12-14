@@ -30,6 +30,10 @@ type InternalReferral = {
   id: string;
   estagiarioId?: number | null;
   supervisorId?: number | null;
+  estagiariosIds?: number[];
+  estagiariosNomesSnapshot?: string[];
+  supervisoresIds?: number[];
+  supervisoresNomesSnapshot?: string[];
   modalidade: Modality;
   situacao: string;
   estagiario?: UserRef;
@@ -106,7 +110,7 @@ type StageTimelineEvent = {
   category: 'entrada' | 'triagem' | 'historico' | 'contato';
 };
 type TabKey = 'pendentes' | 'cepsi' | 'externos' | 'historico';
-type Allocation = { estagiarioId: string; supervisorId: string };
+type Allocation = { estagiariosIds: string[]; supervisoresIds: string[] };
 
 const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 const MODALITIES: { value: Modality; label: string; description: string }[] = [
@@ -221,6 +225,96 @@ function extractEntryDetails(body: unknown): QueueEntryDetails | null {
   return body as QueueEntryDetails;
 }
 
+type SearchableMultiSelectProps = {
+  label: string;
+  placeholder: string;
+  people: TeamMember[];
+  selectedIds: string[];
+  onToggle: (id: number) => void;
+  emptyMessage: string;
+};
+
+function SearchableMultiSelect({
+  label,
+  placeholder,
+  people,
+  selectedIds,
+  onToggle,
+  emptyMessage,
+}: SearchableMultiSelectProps) {
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLocaleLowerCase('pt-BR');
+  const filteredPeople = people.filter((person) =>
+    person.nome.toLocaleLowerCase('pt-BR').includes(normalizedQuery),
+  );
+  const selectedPeople = selectedIds
+    .map((id) => people.find((person) => String(person.id) === id))
+    .filter((person): person is TeamMember => Boolean(person));
+
+  return (
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="text-xs font-semibold text-slate-600">
+        {label} <span className="font-normal text-slate-400">({selectedIds.length} selecionado(s))</span>
+      </legend>
+
+      <div className="rounded-lg border border-slate-200 bg-white p-2">
+        <div className="relative">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            className="w-full rounded-md border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-700 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+          />
+        </div>
+
+        {selectedPeople.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Pessoas selecionadas">
+            {selectedPeople.map((person) => (
+              <span key={person.id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800">
+                <span className="truncate">{person.nome}</span>
+                <button
+                  type="button"
+                  onClick={() => onToggle(person.id)}
+                  className="rounded-full p-0.5 hover:bg-sky-100"
+                  aria-label={`Remover ${person.nome}`}
+                  title={`Remover ${person.nome}`}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-2 max-h-44 overflow-y-auto border-t border-slate-100 pt-1" role="group" aria-label={label}>
+          {filteredPeople.length > 0 ? filteredPeople.map((person) => {
+            const checked = selectedIds.includes(String(person.id));
+            return (
+              <label key={person.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-slate-700 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => onToggle(person.id)}
+                  className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-500"
+                />
+                <span className="min-w-0 flex-1 truncate">{person.nome}</span>
+                {checked && <CheckCircle2 size={14} className="shrink-0 text-sky-700" />}
+              </label>
+            );
+          }) : (
+            <p className="px-2 py-3 text-xs text-slate-500">
+              {people.length === 0 ? emptyMessage : 'Nenhuma pessoa encontrada para essa pesquisa.'}
+            </p>
+          )}
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
 function GestaoTriagensContent() {
   const [entries, setEntries] = useState<QueueEntry[]>([]);
   const [coordinators, setCoordinators] = useState<TeamMember[]>([]);
@@ -240,16 +334,16 @@ function GestaoTriagensContent() {
   const [resultado, setResultado] = useState<Outcome>('PERMANECE_CEPSI');
   const [modalidades, setModalidades] = useState<Modality[]>([]);
   const [alocacoes, setAlocacoes] = useState<Record<Modality, Allocation>>({
-    AVALIACAO_PSICOLOGICA: { estagiarioId: '', supervisorId: '' },
-    PSICOTERAPIA_INDIVIDUAL: { estagiarioId: '', supervisorId: '' },
-    PSICOTERAPIA_GRUPO: { estagiarioId: '', supervisorId: '' },
+    AVALIACAO_PSICOLOGICA: { estagiariosIds: [], supervisoresIds: [] },
+    PSICOTERAPIA_INDIVIDUAL: { estagiariosIds: [], supervisoresIds: [] },
+    PSICOTERAPIA_GRUPO: { estagiariosIds: [], supervisoresIds: [] },
   });
   const [servicoDestino, setServicoDestino] = useState('');
   const [motivoEncaminhamento, setMotivoEncaminhamento] = useState('');
   const [observacao, setObservacao] = useState('');
   const [editingReferral, setEditingReferral] = useState<{ entry: QueueEntry; referral: InternalReferral } | null>(null);
-  const [assignedInternId, setAssignedInternId] = useState('');
-  const [assignedSupervisorId, setAssignedSupervisorId] = useState('');
+  const [assignedInternIds, setAssignedInternIds] = useState<string[]>([]);
+  const [assignedSupervisorIds, setAssignedSupervisorIds] = useState<string[]>([]);
   const [assignmentSaving, setAssignmentSaving] = useState(false);
   const [stageDetails, setStageDetails] = useState<QueueEntryDetails | null>(null);
   const [stageLoading, setStageLoading] = useState(false);
@@ -340,8 +434,18 @@ function GestaoTriagensContent() {
 
   function openAssignment(entry: QueueEntry, referral: InternalReferral) {
     setEditingReferral({ entry, referral });
-    setAssignedInternId(String(referral.estagiario?.id ?? referral.estagiarioId ?? ''));
-    setAssignedSupervisorId(String(referral.supervisor?.id ?? referral.supervisorId ?? ''));
+    const internIds = referral.estagiariosIds?.length
+      ? referral.estagiariosIds.map(String)
+      : (referral.estagiario?.id ?? referral.estagiarioId) != null
+        ? [String(referral.estagiario?.id ?? referral.estagiarioId)]
+        : [];
+    const supervisorIds = referral.supervisoresIds?.length
+      ? referral.supervisoresIds.map(String)
+      : (referral.supervisor?.id ?? referral.supervisorId) != null
+        ? [String(referral.supervisor?.id ?? referral.supervisorId)]
+        : [];
+    setAssignedInternIds(internIds);
+    setAssignedSupervisorIds(supervisorIds);
   }
 
   async function openStage(entry: QueueEntry) {
@@ -385,8 +489,8 @@ function GestaoTriagensContent() {
         const existing = activeRefs.find((referral) => referral.modalidade === modalidade);
         return {
           modalidade,
-          estagiarioId: existing?.estagiario?.id ?? existing?.estagiarioId ?? null,
-          supervisorId: existing?.supervisor?.id ?? existing?.supervisorId ?? null,
+          estagiariosIds: existing?.estagiariosIds?.length ? existing.estagiariosIds : (existing?.estagiario?.id ?? existing?.estagiarioId) ? [existing?.estagiario?.id ?? existing?.estagiarioId as number] : [],
+          supervisoresIds: existing?.supervisoresIds?.length ? existing.supervisoresIds : (existing?.supervisor?.id ?? existing?.supervisorId) ? [existing?.supervisor?.id ?? existing?.supervisorId as number] : [],
         };
       });
       await request(`/fila-espera/${encodeURIComponent(editingModalitiesEntry.id)}/triagem/modalidades`, {
@@ -457,8 +561,8 @@ function GestaoTriagensContent() {
   async function saveAssignment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingReferral) return;
-    if (Boolean(assignedInternId) !== Boolean(assignedSupervisorId)) {
-      setError('Selecione estagiário e supervisor juntos, ou limpe os dois campos.');
+    if (Boolean(assignedInternIds.length) !== Boolean(assignedSupervisorIds.length)) {
+      setError('Selecione ao menos um estagiário e um supervisor, ou limpe os dois grupos.');
       return;
     }
     try {
@@ -466,8 +570,8 @@ function GestaoTriagensContent() {
       await request(`/fila-espera/encaminhamentos/${encodeURIComponent(editingReferral.referral.id)}/equipe`, {
         method: 'PATCH',
         body: JSON.stringify({
-          estagiarioId: assignedInternId ? Number(assignedInternId) : null,
-          supervisorId: assignedSupervisorId ? Number(assignedSupervisorId) : null,
+          estagiariosIds: assignedInternIds.map(Number),
+          supervisoresIds: assignedSupervisorIds.map(Number),
         }),
       });
       setEditingReferral(null);
@@ -575,9 +679,9 @@ function GestaoTriagensContent() {
     setResultado('PERMANECE_CEPSI');
     setModalidades([]);
     setAlocacoes({
-      AVALIACAO_PSICOLOGICA: { estagiarioId: '', supervisorId: '' },
-      PSICOTERAPIA_INDIVIDUAL: { estagiarioId: '', supervisorId: '' },
-      PSICOTERAPIA_GRUPO: { estagiarioId: '', supervisorId: '' },
+      AVALIACAO_PSICOLOGICA: { estagiariosIds: [], supervisoresIds: [] },
+      PSICOTERAPIA_INDIVIDUAL: { estagiariosIds: [], supervisoresIds: [] },
+      PSICOTERAPIA_GRUPO: { estagiariosIds: [], supervisoresIds: [] },
     });
     setServicoDestino('');
     setMotivoEncaminhamento('');
@@ -596,11 +700,11 @@ function GestaoTriagensContent() {
       : [...current, value]);
   }
 
-  function updateAllocation(modality: Modality, field: keyof Allocation, value: string) {
-    setAlocacoes((current) => ({
-      ...current,
-      [modality]: { ...current[modality], [field]: value },
-    }));
+  function toggleAllocation(modality: Modality, field: keyof Allocation, id: number) {
+    setAlocacoes((current) => {
+      const values = current[modality][field];
+      return { ...current, [modality]: { ...current[modality], [field]: values.includes(String(id)) ? values.filter((value) => value !== String(id)) : [...values, String(id)] } };
+    });
   }
 
   async function saveTriage(event: React.FormEvent<HTMLFormElement>) {
@@ -627,8 +731,8 @@ function GestaoTriagensContent() {
 
     for (const modality of modalidades) {
       const allocation = alocacoes[modality];
-      if (Boolean(allocation.estagiarioId) !== Boolean(allocation.supervisorId)) {
-        setModalError(`Na modalidade "${modalityLabel(modality)}", selecione estagiário e supervisor juntos ou deixe ambos sem designação.`);
+      if (Boolean(allocation.estagiariosIds.length) !== Boolean(allocation.supervisoresIds.length)) {
+        setModalError(`Na modalidade "${modalityLabel(modality)}", selecione ao menos um estagiário e um supervisor, ou deixe ambos os grupos sem designação.`);
         return;
       }
     }
@@ -643,12 +747,8 @@ function GestaoTriagensContent() {
       encaminhamentos: resultado === 'PERMANECE_CEPSI'
         ? modalidades.map((modalidade) => ({
             modalidade,
-            estagiarioId: alocacoes[modalidade].estagiarioId
-              ? Number(alocacoes[modalidade].estagiarioId)
-              : undefined,
-            supervisorId: alocacoes[modalidade].supervisorId
-              ? Number(alocacoes[modalidade].supervisorId)
-              : undefined,
+            estagiariosIds: alocacoes[modalidade].estagiariosIds.map(Number),
+            supervisoresIds: alocacoes[modalidade].supervisoresIds.map(Number),
           }))
         : [],
     };
@@ -770,16 +870,16 @@ function GestaoTriagensContent() {
                               <div key={referral.id} className="rounded-lg bg-slate-50 p-2">
                                 <p className="font-medium text-slate-700">{modalityLabel(referral.modalidade)}</p>
                                 <p className="mt-0.5 text-xs text-slate-500">
-                                  {referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'Estagiário a definir'}
+                                  {referral.estagiariosNomesSnapshot?.length ? referral.estagiariosNomesSnapshot.join(', ') : referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'Estagiário a definir'}
                                   {' · '}
-                                  {referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'Supervisor a definir'}
+                                  {referral.supervisoresNomesSnapshot?.length ? referral.supervisoresNomesSnapshot.join(', ') : referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'Supervisor a definir'}
                                 </p>
                                 <span className="mt-1 inline-block text-[11px] text-slate-500">
                                   {referral.situacao === 'AGUARDANDO_VAGA' ? 'Aguardando equipe/vaga' : referral.situacao === 'AGUARDANDO_ATENDIMENTO' ? 'Equipe designada' : referral.situacao}
                                 </span>
                                 {canEditTeam && canManageTeam ? (
                                   <button type="button" onClick={() => openAssignment(entry, referral)} className="mt-1 block text-xs font-semibold text-sky-700 hover:text-sky-900">
-                                    {referral.estagiario?.id && referral.supervisor?.id ? 'Alterar equipe' : 'Designar equipe'}
+                                    {(referral.estagiariosIds?.length || referral.estagiario?.id || referral.estagiarioId) && (referral.supervisoresIds?.length || referral.supervisor?.id || referral.supervisorId) ? 'Alterar equipe' : 'Designar equipe'}
                                   </button>
                                 ) : canEditTeam ? (
                                   <p className="mt-1 text-[11px] text-slate-400">Somente a coordenação pode alterar a equipe</p>
@@ -844,8 +944,8 @@ function GestaoTriagensContent() {
                             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{situationLabel(referral.situacao)}</span>
                           </div>
                           <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-                            <p className="text-slate-600">Estagiário: <strong className="font-semibold text-slate-800">{referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'A definir'}</strong></p>
-                            <p className="text-slate-600">Supervisor: <strong className="font-semibold text-slate-800">{referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'A definir'}</strong></p>
+                            <p className="text-slate-600">Estagiário: <strong className="font-semibold text-slate-800">{referral.estagiariosNomesSnapshot?.length ? referral.estagiariosNomesSnapshot.join(', ') : referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'A definir'}</strong></p>
+                            <p className="text-slate-600">Supervisor: <strong className="font-semibold text-slate-800">{referral.supervisoresNomesSnapshot?.length ? referral.supervisoresNomesSnapshot.join(', ') : referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'A definir'}</strong></p>
                           </div>
                         </div>
                       ))}
@@ -961,12 +1061,28 @@ function GestaoTriagensContent() {
               </div>
               <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={19} /></button>
             </div>
-            <label className="block text-sm font-semibold text-slate-700">Estagiário<select className={input} value={assignedInternId} onChange={(e) => setAssignedInternId(e.target.value)}><option value="">A definir / aguardando vaga</option>{interns.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
-            <label className="block text-sm font-semibold text-slate-700">Supervisor<select className={input} value={assignedSupervisorId} onChange={(e) => setAssignedSupervisorId(e.target.value)}><option value="">A definir / aguardando vaga</option>{supervisors.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
-            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Para deixar a modalidade aguardando equipe, mantenha os dois campos vazios. A designação exige estagiário e supervisor.</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <SearchableMultiSelect
+                label="Estagiários"
+                placeholder="Pesquisar estagiário pelo nome..."
+                people={interns}
+                selectedIds={assignedInternIds}
+                onToggle={(id) => setAssignedInternIds((current) => current.includes(String(id)) ? current.filter((value) => value !== String(id)) : [...current, String(id)])}
+                emptyMessage="Nenhum estagiário ativo disponível."
+              />
+              <SearchableMultiSelect
+                label="Supervisores"
+                placeholder="Pesquisar supervisor pelo nome..."
+                people={supervisors}
+                selectedIds={assignedSupervisorIds}
+                onToggle={(id) => setAssignedSupervisorIds((current) => current.includes(String(id)) ? current.filter((value) => value !== String(id)) : [...current, String(id)])}
+                emptyMessage="Nenhum supervisor ativo disponível."
+              />
+            </div>
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Para deixar a modalidade aguardando equipe, mantenha os dois grupos vazios. A designação exige ao menos um estagiário e um supervisor.</p>
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
               <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button>
-              <button type="submit" disabled={assignmentSaving || Boolean(assignedInternId) !== Boolean(assignedSupervisorId)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{assignmentSaving ? 'Salvando...' : 'Salvar equipe'}</button>
+              <button type="submit" disabled={assignmentSaving || Boolean(assignedInternIds.length) !== Boolean(assignedSupervisorIds.length)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{assignmentSaving ? 'Salvando...' : 'Salvar equipe'}</button>
             </div>
           </form>
         </div>
@@ -1020,10 +1136,24 @@ function GestaoTriagensContent() {
                     const allocation = alocacoes[item.value];
                     return <div key={item.value} className={`rounded-xl border p-4 ${checked ? 'border-sky-200 bg-sky-50/60' : 'border-slate-200'}`}>
                       <label className="flex cursor-pointer items-start gap-3"><input type="checkbox" checked={checked} onChange={() => toggleModality(item.value)} className="mt-1 h-4 w-4 rounded border-slate-300 text-sky-700" /><span><span className="block text-sm font-semibold text-slate-800">{item.label}</span><span className="mt-0.5 block text-xs text-slate-500">{item.description}</span></span></label>
-                      {checked && <div className="mt-4 grid grid-cols-1 gap-3 border-t border-sky-100 pt-3 sm:grid-cols-2">
-                        <label className="block text-xs font-semibold text-slate-600">Estagiário<select className={input} value={allocation.estagiarioId} onChange={(e) => updateAllocation(item.value, 'estagiarioId', e.target.value)}><option value="">A definir / aguardando vaga</option>{interns.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
-                        <label className="block text-xs font-semibold text-slate-600">Supervisor<select className={input} value={allocation.supervisorId} onChange={(e) => updateAllocation(item.value, 'supervisorId', e.target.value)}><option value="">A definir / aguardando vaga</option>{supervisors.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
-                        {interns.length === 0 && <p className="text-xs font-normal text-amber-700 sm:col-span-2">Nenhum estagiário ativo disponível. A modalidade poderá permanecer aguardando vaga.</p>}
+                      {checked && <div className="mt-4 grid grid-cols-1 gap-4 border-t border-sky-100 pt-3 sm:grid-cols-2">
+                        <SearchableMultiSelect
+                          label="Estagiários"
+                          placeholder="Pesquisar estagiário pelo nome..."
+                          people={interns}
+                          selectedIds={allocation.estagiariosIds}
+                          onToggle={(id) => toggleAllocation(item.value, 'estagiariosIds', id)}
+                          emptyMessage="Nenhum estagiário ativo disponível."
+                        />
+                        <SearchableMultiSelect
+                          label="Supervisores"
+                          placeholder="Pesquisar supervisor pelo nome..."
+                          people={supervisors}
+                          selectedIds={allocation.supervisoresIds}
+                          onToggle={(id) => toggleAllocation(item.value, 'supervisoresIds', id)}
+                          emptyMessage="Nenhum supervisor ativo disponível."
+                        />
+                        <p className="text-xs text-slate-500 sm:col-span-2">A modalidade fica aguardando vaga se nenhum integrante for designado. Para iniciar a etapa, selecione ao menos um estagiário e um supervisor.</p>
                       </div>}
                     </div>;
                   })}

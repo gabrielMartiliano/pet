@@ -291,6 +291,10 @@ model EncaminhamentoCEPSI {
   estagiarioNomeSnapshot   String?
   supervisorId             Int?
   supervisorNomeSnapshot   String?
+  estagiariosIds           Int[]                       @default([])
+  estagiariosNomesSnapshot String[]                    @default([])
+  supervisoresIds          Int[]                       @default([])
+  supervisoresNomesSnapshot String[]                   @default([])
   observacao               String?
   createdAt                DateTime                    @default(now())
   updatedAt                DateTime                    @updatedAt

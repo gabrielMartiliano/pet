@@ -77,6 +77,18 @@ export class FilaEsperaController {
     );
   }
 
+  @Get(':id/historico-completo')
+  @AnyPermissions(
+    { modulo: 'FILA_ESPERA', acao: 'VISUALIZAR' },
+    { modulo: 'TRIAGENS', acao: 'VISUALIZAR' },
+  )
+  historicoCompleto(
+    @Param('id') id: string,
+    @Query() query: Record<string, string | undefined>,
+  ) {
+    return this.service.historicoCompleto(id, query);
+  }
+
   @Get(':id')
   @AnyPermissions(
     { modulo: 'FILA_ESPERA', acao: 'VISUALIZAR' },
