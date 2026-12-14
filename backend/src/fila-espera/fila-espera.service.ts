@@ -189,6 +189,171 @@ export class FilaEsperaService {
     };
   }
 
+  async historicoCompleto(id: string, query: { page?: string; limit?: string; tipo?: string; de?: string; ate?: string; usuarioId?: string }) {
+    const entry = await this.prisma.filaEspera.findUnique({
+      where: { id },
+      select: { id: true, paciente: { select: { id: true, nomeCompleto: true, nomeSocial: true } } },
+    });
+    if (!entry) throw new NotFoundException('Registro da fila não encontrado.');
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 30));
+    const dateFilter: any = {};
+    if (query.de) {
+      const from = new Date(`${query.de}T00:00:00-03:00`);
+      if (Number.isNaN(from.getTime())) throw new BadRequestException('Data inicial inválida.');
+      dateFilter.gte = from;
+    }
+    if (query.ate) {
+      const to = new Date(`${query.ate}T23:59:59.999-03:00`);
+      if (Number.isNaN(to.getTime())) throw new BadRequestException('Data final inválida.');
+      dateFilter.lte = to;
+    }
+    if (query.de && query.ate && query.de > query.ate) throw new BadRequestException('O início do período não pode ser posterior ao fim.');
+
+    const baseWhere: any = { filaEsperaId: id };
+    const historyWhere: any = { ...baseWhere };
+    const attemptWhere: any = { ...baseWhere };
+    const triageWhere: any = { filaEsperaId: id };
+    if (Object.keys(dateFilter).length) {
+      historyWhere.createdAt = dateFilter;
+      attemptWhere.createdAt = dateFilter;
+      triageWhere.createdAt = dateFilter;
+    }
+    const userId = query.usuarioId && /^\d+$/.test(query.usuarioId) ? Number(query.usuarioId) : undefined;
+    if (query.usuarioId && !userId) throw new BadRequestException('Usuário inválido.');
+
+    const [history, attempts, triages] = await this.prisma.$transaction([
+      this.prisma.historicoSituacao.findMany({ where: historyWhere, orderBy: { createdAt: 'desc' } }),
+      this.prisma.tentativaContato.findMany({ where: attemptWhere, orderBy: { createdAt: 'desc' } }),
+      this.prisma.triagem.findMany({
+        where: triageWhere,
+        include: {
+          responsavel: { select: { id: true, nome: true } },
+          retificacoes: { where: Object.keys(dateFilter).length ? { createdAt: dateFilter } : {}, orderBy: { createdAt: 'desc' } },
+          encaminhamentos: { include: { estagiario: { select: { id: true, nome: true } }, supervisor: { select: { id: true, nome: true } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    type TimelineEvent = {
+      id: string;
+      tipo: string;
+      titulo: string;
+      descricao: string | null;
+      createdAt: Date;
+      autorId: number | null;
+      autorNome: string | null;
+      anterior?: string | null;
+      novo?: string | null;
+      justificativa?: string | null;
+      legado?: boolean;
+    };
+    const events: TimelineEvent[] = [];
+
+    // O histórico de auditoria é a fonte de autoria da operação. O responsável
+    // selecionado na triagem é um papel clínico/operacional e não deve ser
+    // confundido com a pessoa que estava autenticada e realizou o registro.
+    const auditForTriage = (createdAt: Date) => {
+      const candidates = history.filter((item) =>
+        item.campo === 'TRIAGEM' && Math.abs(item.createdAt.getTime() - createdAt.getTime()) < 5 * 60 * 1000,
+      );
+      return candidates.sort((a, b) =>
+        Math.abs(a.createdAt.getTime() - createdAt.getTime()) - Math.abs(b.createdAt.getTime() - createdAt.getTime()),
+      )[0] ?? null;
+    };
+
+    for (const item of history) {
+      const isModalities = item.campo === 'MODALIDADES' || item.campo === 'EQUIPE';
+      const authorName = item.autorNome ?? null;
+      const authorId = item.autorId ?? null;
+      events.push({
+        id: `historico-${item.id}`,
+        tipo: isModalities ? 'MODALIDADE' : item.campo === 'ENTRADA' ? 'ENTRADA' : item.campo === 'ACOMPANHAMENTO' ? 'ACOMPANHAMENTO' : item.campo === 'TRIAGEM' ? 'TRIAGEM' : 'SITUACAO',
+        titulo: item.campo === 'EQUIPE' ? 'Equipe da modalidade atualizada' : isModalities ? 'Modalidades do CEPSI atualizadas' : item.campo === 'ACOMPANHAMENTO' ? 'Acompanhamento atualizado' : item.campo === 'TRIAGEM' ? 'Triagem registrada' : item.campo === 'ENTRADA' ? 'Entrada na fila' : 'Situação atualizada',
+        descricao: item.motivo,
+        createdAt: item.createdAt,
+        autorId: authorId,
+        autorNome: authorName,
+        anterior: item.valorAnterior,
+        novo: item.valorNovo,
+        justificativa: item.motivo,
+        legado: !authorName && !authorId,
+      });
+    }
+
+    for (const item of attempts) {
+      events.push({
+        id: `contato-${item.id}`,
+        tipo: 'CONTATO',
+        titulo: `Tentativa de contato: ${item.resultado}`,
+        descricao: item.observacao,
+        createdAt: item.createdAt,
+        autorId: null,
+        autorNome: item.autorNome ?? null,
+        novo: `Contato realizado em ${item.dataContato.toISOString()}`,
+        legado: !item.autorNome,
+      });
+    }
+
+    for (const triage of triages) {
+      const triageAudit = auditForTriage(triage.createdAt);
+      const triageAuthorName = triageAudit?.autorNome ?? null;
+      const triageAuthorId = triageAudit?.autorId ?? null;
+      events.push({
+        id: `triagem-${triage.id}`,
+        tipo: 'TRIAGEM',
+        titulo: triage.resultado === 'PERMANECE_CEPSI' ? 'Triagem: permanência no CEPSI' : 'Triagem: encaminhamento externo',
+        descricao: [triage.servicoDestino, triage.observacao].filter(Boolean).join(' · ') || null,
+        createdAt: triage.createdAt,
+        autorId: triageAuthorId,
+        autorNome: triageAuthorName,
+        justificativa: triage.motivoEncaminhamento,
+        legado: !triageAuthorName && !triageAuthorId,
+      });
+
+      for (const ret of triage.retificacoes) {
+        events.push({
+          id: `retificacao-${ret.id}`,
+          tipo: 'RETIFICACAO',
+          titulo: 'Encaminhamento externo retificado',
+          descricao: ret.motivo,
+          createdAt: ret.createdAt,
+          autorId: ret.autorId,
+          autorNome: ret.autorNome,
+          anterior: `${ret.servicoDestinoAntes} — ${ret.motivoAntes}`,
+          novo: `${ret.servicoDestinoDepois} — ${ret.motivoDepois}`,
+          justificativa: ret.motivo,
+          legado: !ret.autorNome && !ret.autorId,
+        });
+      }
+
+      for (const encaminhamento of triage.encaminhamentos) {
+        events.push({
+          id: `modalidade-${encaminhamento.id}`,
+          tipo: 'MODALIDADE',
+          titulo: `Modalidade ${encaminhamento.modalidade.replaceAll('_', ' ').toLowerCase()}`,
+          descricao: `Situação: ${encaminhamento.situacao}. Estagiários: ${(encaminhamento.estagiariosNomesSnapshot?.length ? encaminhamento.estagiariosNomesSnapshot : [encaminhamento.estagiario?.nome ?? encaminhamento.estagiarioNomeSnapshot].filter(Boolean)).join(', ') || 'Não designado'}. Supervisores: ${(encaminhamento.supervisoresNomesSnapshot?.length ? encaminhamento.supervisoresNomesSnapshot : [encaminhamento.supervisor?.nome ?? encaminhamento.supervisorNomeSnapshot].filter(Boolean)).join(', ') || 'Não designado'}.`,
+          createdAt: encaminhamento.createdAt,
+          autorId: triageAuthorId,
+          autorNome: triageAuthorName,
+          legado: !triageAuthorName && !triageAuthorId,
+        });
+      }
+    }
+
+    const filtered = events
+      .filter((event) => (!query.tipo || event.tipo === query.tipo) && (!userId || event.autorId === userId))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const total = filtered.length;
+    return {
+      paciente: entry.paciente,
+      data: filtered.slice((page - 1) * limit, page * limit),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit), hasNextPage: page * limit < total },
+    };
+  }
+
   async findOne(id: string) {
     const item = await this.prisma.filaEspera.findUnique({
       where: { id },
@@ -301,56 +466,22 @@ export class FilaEsperaService {
         throw new BadRequestException('Não repita a mesma modalidade na triagem.');
       }
 
-      const encaminhamentosParaCriar: Array<{
-        modalidade: ModalidadeCEPSI;
-        situacao: SituacaoEncaminhamentoCEPSI;
-        estagiarioId?: number;
-        estagiarioNomeSnapshot?: string;
-        supervisorId?: number;
-        supervisorNomeSnapshot?: string;
-      }> = [];
-
+      const encaminhamentosParaCriar: Array<any> = [];
       for (const item of encaminhamentosDto) {
-        const temEstagiario = item.estagiarioId !== undefined && item.estagiarioId !== null;
-        const temSupervisor = item.supervisorId !== undefined && item.supervisorId !== null;
-        if (temEstagiario !== temSupervisor) {
-          throw new BadRequestException('Para designar a equipe, selecione o estagiário e o supervisor.');
-        }
-
-        let estagiario: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-        let supervisor: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-
-        if (temEstagiario && item.estagiarioId != null) {
-          estagiario = await tx.user.findUnique({
-            where: { id: item.estagiarioId },
-            select: { id: true, nome: true, funcoes: true, ativo: true },
-          });
-          if (!estagiario || !estagiario.ativo || !estagiario.funcoes.includes('ESTAGIARIO')) {
-            throw new BadRequestException('O estagiário selecionado não existe ou não está ativo.');
-          }
-        }
-
-        if (temSupervisor && item.supervisorId != null) {
-          supervisor = await tx.user.findUnique({
-            where: { id: item.supervisorId },
-            select: { id: true, nome: true, funcoes: true, ativo: true },
-          });
-          if (!supervisor || !supervisor.ativo || !supervisor.funcoes.includes('SUPERVISOR')) {
-            throw new BadRequestException('O supervisor selecionado não existe ou não está ativo.');
-          }
-        }
-
+        const estagiariosIds = [...new Set([...(item.estagiariosIds ?? []), ...(item.estagiarioId != null ? [item.estagiarioId] : [])])];
+        const supervisoresIds = [...new Set([...(item.supervisoresIds ?? []), ...(item.supervisorId != null ? [item.supervisorId] : [])])];
+        const estagiarios = estagiariosIds.length ? await tx.user.findMany({ where: { id: { in: estagiariosIds }, ativo: true, funcoes: { has: 'ESTAGIARIO' } }, select: { id: true, nome: true } }) : [];
+        const supervisores = supervisoresIds.length ? await tx.user.findMany({ where: { id: { in: supervisoresIds }, ativo: true, funcoes: { has: 'SUPERVISOR' } }, select: { id: true, nome: true } }) : [];
+        if (estagiarios.length !== estagiariosIds.length) throw new BadRequestException('Um ou mais estagiários selecionados são inválidos ou estão inativos.');
+        if (supervisores.length !== supervisoresIds.length) throw new BadRequestException('Um ou mais supervisores selecionados são inválidos ou estão inativos.');
+        if (Boolean(estagiarios.length) !== Boolean(supervisores.length)) throw new BadRequestException('Selecione pelo menos um estagiário e um supervisor, ou deixe ambos os grupos vazios.');
         encaminhamentosParaCriar.push({
           modalidade: item.modalidade,
-          situacao: estagiario && supervisor ? 'AGUARDANDO_ATENDIMENTO' : 'AGUARDANDO_VAGA',
-          ...(estagiario ? {
-            estagiarioId: estagiario.id,
-            estagiarioNomeSnapshot: estagiario.nome,
-          } : {}),
-          ...(supervisor ? {
-            supervisorId: supervisor.id,
-            supervisorNomeSnapshot: supervisor.nome,
-          } : {}),
+          situacao: estagiarios.length && supervisores.length ? 'AGUARDANDO_ATENDIMENTO' : 'AGUARDANDO_VAGA',
+          estagiarioId: estagiarios[0]?.id ?? null, estagiarioNomeSnapshot: estagiarios[0]?.nome ?? null,
+          supervisorId: supervisores[0]?.id ?? null, supervisorNomeSnapshot: supervisores[0]?.nome ?? null,
+          estagiariosIds, estagiariosNomesSnapshot: estagiarios.map(x => x.nome),
+          supervisoresIds, supervisoresNomesSnapshot: supervisores.map(x => x.nome),
         });
       }
 
@@ -480,48 +611,16 @@ export class FilaEsperaService {
         throw new BadRequestException('Não é possível alterar modalidades de uma entrada encerrada.');
       }
 
-      const equipeValidada: Array<{
-        modalidade: ModalidadeCEPSI;
-        estagiarioId: number | null;
-        estagiarioNomeSnapshot: string | null;
-        supervisorId: number | null;
-        supervisorNomeSnapshot: string | null;
-      }> = [];
-
+      const equipeValidada: Array<any> = [];
       for (const item of modalidades) {
-        const temEstagiario = item.estagiarioId != null;
-        const temSupervisor = item.supervisorId != null;
-        if (temEstagiario !== temSupervisor) {
-          throw new BadRequestException('Para designar a equipe, selecione estagiário e supervisor juntos.');
-        }
-
-        let estagiario: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-        let supervisor: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-        if (temEstagiario) {
-          estagiario = await tx.user.findUnique({
-            where: { id: item.estagiarioId! },
-            select: { id: true, nome: true, funcoes: true, ativo: true },
-          });
-          if (!estagiario?.ativo || !estagiario.funcoes.includes('ESTAGIARIO')) {
-            throw new BadRequestException('Estagiário inválido ou inativo.');
-          }
-        }
-        if (temSupervisor) {
-          supervisor = await tx.user.findUnique({
-            where: { id: item.supervisorId! },
-            select: { id: true, nome: true, funcoes: true, ativo: true },
-          });
-          if (!supervisor?.ativo || !supervisor.funcoes.includes('SUPERVISOR')) {
-            throw new BadRequestException('Supervisor inválido ou inativo.');
-          }
-        }
-        equipeValidada.push({
-          modalidade: item.modalidade,
-          estagiarioId: estagiario?.id ?? null,
-          estagiarioNomeSnapshot: estagiario?.nome ?? null,
-          supervisorId: supervisor?.id ?? null,
-          supervisorNomeSnapshot: supervisor?.nome ?? null,
-        });
+        const estagiariosIds = [...new Set([...(item.estagiariosIds ?? []), ...(item.estagiarioId != null ? [item.estagiarioId] : [])])];
+        const supervisoresIds = [...new Set([...(item.supervisoresIds ?? []), ...(item.supervisorId != null ? [item.supervisorId] : [])])];
+        const estagiarios = estagiariosIds.length ? await tx.user.findMany({ where: { id: { in: estagiariosIds }, ativo: true, funcoes: { has: 'ESTAGIARIO' } }, select: { id: true, nome: true } }) : [];
+        const supervisores = supervisoresIds.length ? await tx.user.findMany({ where: { id: { in: supervisoresIds }, ativo: true, funcoes: { has: 'SUPERVISOR' } }, select: { id: true, nome: true } }) : [];
+        if (estagiarios.length !== estagiariosIds.length) throw new BadRequestException('Um ou mais estagiários selecionados são inválidos ou estão inativos.');
+        if (supervisores.length !== supervisoresIds.length) throw new BadRequestException('Um ou mais supervisores selecionados são inválidos ou estão inativos.');
+        if (Boolean(estagiarios.length) !== Boolean(supervisores.length)) throw new BadRequestException('Selecione pelo menos um estagiário e um supervisor, ou deixe ambos os grupos vazios.');
+        equipeValidada.push({ modalidade: item.modalidade, estagiarioId: estagiarios[0]?.id ?? null, estagiarioNomeSnapshot: estagiarios[0]?.nome ?? null, supervisorId: supervisores[0]?.id ?? null, supervisorNomeSnapshot: supervisores[0]?.nome ?? null, estagiariosIds, estagiariosNomesSnapshot: estagiarios.map(x => x.nome), supervisoresIds, supervisoresNomesSnapshot: supervisores.map(x => x.nome) });
       }
 
       const current = triagem.encaminhamentos;
@@ -544,6 +643,8 @@ export class FilaEsperaService {
               estagiarioNomeSnapshot: item.estagiarioNomeSnapshot,
               supervisorId: item.supervisorId,
               supervisorNomeSnapshot: item.supervisorNomeSnapshot,
+              estagiariosIds: item.estagiariosIds, estagiariosNomesSnapshot: item.estagiariosNomesSnapshot,
+              supervisoresIds: item.supervisoresIds, supervisoresNomesSnapshot: item.supervisoresNomesSnapshot,
             },
           });
         } else {
@@ -679,8 +780,14 @@ export class FilaEsperaService {
       select: {
         id: true,
         situacao: true,
+        estagiarioId: true,
         estagiarioNomeSnapshot: true,
+        supervisorId: true,
         supervisorNomeSnapshot: true,
+        estagiariosIds: true,
+        estagiariosNomesSnapshot: true,
+        supervisoresIds: true,
+        supervisoresNomesSnapshot: true,
         triagem: { select: { filaEsperaId: true, filaEspera: { select: { situacao: true, pacienteId: true } } } },
       },
     });
@@ -692,60 +799,75 @@ export class FilaEsperaService {
       throw new BadRequestException('A equipe só pode ser alterada enquanto o encaminhamento estiver aguardando vaga ou atendimento.');
     }
 
-    const temEstagiario = dto.estagiarioId !== undefined && dto.estagiarioId !== null;
-    const temSupervisor = dto.supervisorId !== undefined && dto.supervisorId !== null;
-    if (temEstagiario !== temSupervisor) {
-      throw new BadRequestException('Para designar a equipe, selecione o estagiário e o supervisor. Para remover a equipe, limpe os dois campos.');
+    // Arrays são o formato atual. Os campos singulares continuam aceitos para clientes antigos.
+    const estagiariosIds = [...new Set(
+      dto.estagiariosIds !== undefined
+        ? dto.estagiariosIds
+        : dto.estagiarioId != null ? [dto.estagiarioId] : [],
+    )];
+    const supervisoresIds = [...new Set(
+      dto.supervisoresIds !== undefined
+        ? dto.supervisoresIds
+        : dto.supervisorId != null ? [dto.supervisorId] : [],
+    )];
+    if (Boolean(estagiariosIds.length) !== Boolean(supervisoresIds.length)) {
+      throw new BadRequestException('Selecione ao menos um estagiário e um supervisor. Para remover a equipe, limpe os dois grupos.');
     }
 
-    let estagiario: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-    let supervisor: { id: number; nome: string; funcoes: UserFunction[]; ativo: boolean } | null = null;
-
-    if (temEstagiario && dto.estagiarioId != null) {
-      estagiario = await this.prisma.user.findUnique({
-        where: { id: dto.estagiarioId },
-        select: { id: true, nome: true, funcoes: true, ativo: true },
-      });
-      if (!estagiario || !estagiario.ativo || !estagiario.funcoes.includes('ESTAGIARIO')) {
-        throw new BadRequestException('O estagiário selecionado não existe ou não está ativo.');
-      }
+    const [estagiarios, supervisores] = await Promise.all([
+      estagiariosIds.length
+        ? this.prisma.user.findMany({
+            where: { id: { in: estagiariosIds }, ativo: true, funcoes: { has: 'ESTAGIARIO' } },
+            select: { id: true, nome: true },
+          })
+        : Promise.resolve([]),
+      supervisoresIds.length
+        ? this.prisma.user.findMany({
+            where: { id: { in: supervisoresIds }, ativo: true, funcoes: { has: 'SUPERVISOR' } },
+            select: { id: true, nome: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    if (estagiarios.length !== estagiariosIds.length) {
+      throw new BadRequestException('Um ou mais estagiários selecionados são inválidos ou estão inativos.');
+    }
+    if (supervisores.length !== supervisoresIds.length) {
+      throw new BadRequestException('Um ou mais supervisores selecionados são inválidos ou estão inativos.');
     }
 
-    if (temSupervisor && dto.supervisorId != null) {
-      supervisor = await this.prisma.user.findUnique({
-        where: { id: dto.supervisorId },
-        select: { id: true, nome: true, funcoes: true, ativo: true },
-      });
-      if (!supervisor || !supervisor.ativo || !supervisor.funcoes.includes('SUPERVISOR')) {
-        throw new BadRequestException('O supervisor selecionado não existe ou não está ativo.');
-      }
-    }
+    const estagiariosNomes = estagiarios.map((person) => person.nome);
+    const supervisoresNomes = supervisores.map((person) => person.nome);
+    const novosEstagiarios = estagiariosNomes.length ? estagiariosNomes.join(', ') : 'Sem estagiário';
+    const novosSupervisores = supervisoresNomes.length ? supervisoresNomes.join(', ') : 'Sem supervisor';
+    const antigosEstagiarios = atual.estagiariosNomesSnapshot?.length
+      ? atual.estagiariosNomesSnapshot.join(', ')
+      : atual.estagiarioNomeSnapshot || 'Sem estagiário';
+    const antigosSupervisores = atual.supervisoresNomesSnapshot?.length
+      ? atual.supervisoresNomesSnapshot.join(', ')
+      : atual.supervisorNomeSnapshot || 'Sem supervisor';
 
     await this.prisma.$transaction(async (tx) => {
       await tx.encaminhamentoCEPSI.update({
         where: { id: encaminhamentoId },
         data: {
-          estagiarioId: estagiario?.id ?? null,
-          estagiarioNomeSnapshot: estagiario?.nome ?? null,
-          supervisorId: supervisor?.id ?? null,
-          supervisorNomeSnapshot: supervisor?.nome ?? null,
-          situacao: estagiario && supervisor ? 'AGUARDANDO_ATENDIMENTO' : 'AGUARDANDO_VAGA',
+          estagiarioId: estagiarios[0]?.id ?? null,
+          estagiarioNomeSnapshot: estagiarios[0]?.nome ?? null,
+          supervisorId: supervisores[0]?.id ?? null,
+          supervisorNomeSnapshot: supervisores[0]?.nome ?? null,
+          estagiariosIds,
+          estagiariosNomesSnapshot: estagiariosNomes,
+          supervisoresIds,
+          supervisoresNomesSnapshot: supervisoresNomes,
+          situacao: estagiarios.length && supervisores.length ? 'AGUARDANDO_ATENDIMENTO' : 'AGUARDANDO_VAGA',
         },
       });
 
-      // O status da fila/paciente resume as modalidades vinculadas:
-      // qualquer modalidade sem equipe mantém AGUARDANDO_VAGA. Quando todas
-      // têm equipe, a entrada fica com triagem concluída e aguardando agenda.
       const encaminhamentos = await tx.encaminhamentoCEPSI.findMany({
         where: { triagem: { is: { filaEsperaId: atual.triagem.filaEsperaId } } },
         select: { situacao: true },
       });
-      const existeModalidadeSemEquipe = encaminhamentos.some(
-        (item) => item.situacao === 'AGUARDANDO_VAGA',
-      );
-      const novaSituacaoFila: SituacaoFila = existeModalidadeSemEquipe
-        ? 'AGUARDANDO_VAGA'
-        : 'TRIAGEM_REALIZADA';
+      const existeModalidadeSemEquipe = encaminhamentos.some((item) => item.situacao === 'AGUARDANDO_VAGA');
+      const novaSituacaoFila: SituacaoFila = existeModalidadeSemEquipe ? 'AGUARDANDO_VAGA' : 'TRIAGEM_REALIZADA';
       await tx.filaEspera.update({
         where: { id: atual.triagem.filaEsperaId },
         data: { situacao: novaSituacaoFila },
@@ -760,8 +882,8 @@ export class FilaEsperaService {
           filaEsperaId: atual.triagem.filaEsperaId,
           situacao: novaSituacaoFila,
           campo: 'EQUIPE',
-          valorAnterior: `${atual.estagiarioNomeSnapshot || 'Sem estagiário'} / ${atual.supervisorNomeSnapshot || 'Sem supervisor'}`,
-          valorNovo: `${estagiario?.nome || 'Sem estagiário'} / ${supervisor?.nome || 'Sem supervisor'}`,
+          valorAnterior: `${antigosEstagiarios} / ${antigosSupervisores}`,
+          valorNovo: `${novosEstagiarios} / ${novosSupervisores}`,
           motivo: 'Equipe do encaminhamento interno atualizada.',
           autorId: actor.id,
           autorNome: actor.nome,

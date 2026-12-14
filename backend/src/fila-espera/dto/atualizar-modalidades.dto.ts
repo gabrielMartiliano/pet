@@ -6,21 +6,18 @@ class ModalidadeEquipeDto {
   @IsEnum(ModalidadeCEPSI)
   modalidade!: ModalidadeCEPSI;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  estagiarioId?: number | null;
+  @IsOptional() @IsArray() @Type(() => Number) @IsInt({ each: true })
+  estagiariosIds?: number[];
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  supervisorId?: number | null;
+  @IsOptional() @IsArray() @Type(() => Number) @IsInt({ each: true })
+  supervisoresIds?: number[];
+
+  // Compatibilidade com clientes antigos.
+  @IsOptional() @Type(() => Number) @IsInt() estagiarioId?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() supervisorId?: number | null;
 }
 
 export class AtualizarModalidadesDto {
-  @IsArray()
-  @ArrayMinSize(1)
-  @ValidateNested({ each: true })
-  @Type(() => ModalidadeEquipeDto)
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ModalidadeEquipeDto)
   encaminhamentos!: ModalidadeEquipeDto[];
 }
