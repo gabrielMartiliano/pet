@@ -56,6 +56,20 @@ type HistoryItem = {
   valorNovo?: string | null;
 };
 
+type TimelineEvent = {
+  id: string;
+  tipo: string;
+  titulo: string;
+  descricao?: string | null;
+  createdAt: string;
+  autorId?: number | null;
+  autorNome?: string | null;
+  anterior?: string | null;
+  novo?: string | null;
+  justificativa?: string | null;
+  legado?: boolean;
+};
+
 type Entry = {
   id: string;
   pacienteId: string;
@@ -236,6 +250,13 @@ export default function FilaEsperaPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
+  const [timelinePage, setTimelinePage] = useState(1);
+  const [timelinePages, setTimelinePages] = useState(1);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineType, setTimelineType] = useState('');
+  const [timelineFrom, setTimelineFrom] = useState('');
+  const [timelineTo, setTimelineTo] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [search, setSearch] = useState('');
@@ -338,9 +359,6 @@ export default function FilaEsperaPage() {
     void load();
   }, [load]);
 
-  // Reutiliza a rota já existente no backend para montar o autocomplete.
-  // A busca agrega coordenadores, supervisores e estagiários sem duplicar pessoas
-  // que possuem mais de uma função.
   useEffect(() => {
     if (modal !== 'followup') return;
     let cancelled = false;
@@ -458,6 +476,22 @@ export default function FilaEsperaPage() {
     });
   }
 
+  async function loadTimeline(entryId: string, page = 1, append = false) {
+    setTimelineLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: '20' });
+      if (timelineType) params.set('tipo', timelineType);
+      if (timelineFrom) params.set('de', timelineFrom);
+      if (timelineTo) params.set('ate', timelineTo);
+      const response = await request(`/fila-espera/${encodeURIComponent(entryId)}/historico-completo?${params.toString()}`) as any;
+      setTimeline((current) => append ? [...current, ...(response.data ?? [])] : (response.data ?? []));
+      setTimelinePage(response.pagination?.page ?? page);
+      setTimelinePages(response.pagination?.totalPages ?? 1);
+    } finally {
+      setTimelineLoading(false);
+    }
+  }
+
   async function openDetails(entry: Entry) {
     const requestId = ++detailRequestId.current;
     setSelected(entry);
@@ -465,10 +499,23 @@ export default function FilaEsperaPage() {
     setModalError('');
     setSuccess('');
     setDetailsLoading(true);
+    setTimeline([]);
+    setTimelinePage(1);
+    setTimelineType('');
+    setTimelineFrom('');
+    setTimelineTo('');
 
     try {
       const fullEntry = await request(`/fila-espera/${encodeURIComponent(entry.id)}`);
-      if (detailRequestId.current === requestId) setSelected(fullEntry as Entry);
+      if (detailRequestId.current === requestId) {
+        setSelected(fullEntry as Entry);
+        const initialTimeline = await request(`/fila-espera/${encodeURIComponent(entry.id)}/historico-completo?page=1&limit=20`) as any;
+        if (detailRequestId.current === requestId) {
+          setTimeline(initialTimeline.data ?? []);
+          setTimelinePage(initialTimeline.pagination?.page ?? 1);
+          setTimelinePages(initialTimeline.pagination?.totalPages ?? 1);
+        }
+      }
     } catch (e) {
       if (detailRequestId.current === requestId) {
         setModal(null);
@@ -551,6 +598,10 @@ export default function FilaEsperaPage() {
     const dataContato = toApiDate(contact.dataContato);
     if (!dataContato) {
       setModalError('Informe uma data de contato válida.');
+      return;
+    }
+    if (contact.dataContato > today()) {
+      setModalError('A data do contato não pode estar no futuro.');
       return;
     }
     if (contact.proximoContatoEm && contact.proximoContatoEm < contact.dataContato) {
@@ -660,7 +711,7 @@ export default function FilaEsperaPage() {
             <button type="button" onClick={() => void load()} disabled={loading} className={`${button} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
             </button>
-            <Link href="/gestao-triagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
+            <Link href="/gestaoTriagens" className={`${button} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}>
               <ClipboardCheck size={16} /> Gestão de triagens
             </Link>
             <button type="button" onClick={() => {
@@ -870,44 +921,63 @@ export default function FilaEsperaPage() {
                     </div>
                   )}
 
-                  <h3 className="mt-6 font-semibold text-slate-800">Histórico de contatos</h3>
-                  {!selected.tentativas?.length ? (
-                    <p className="mt-2 rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">Nenhuma tentativa de contato registrada.</p>
-                  ) : (
-                    <div className="mt-2 space-y-2">
-                      {selected.tentativas.map((attempt) => (
-                        <article key={attempt.id} className="rounded-lg border border-slate-200 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-semibold">{dateBR(attempt.dataContato)} · {resultLabel(attempt.resultado)}</p>
-                            <span className="text-xs text-slate-500">
-                              {attempt.autorNome || 'Usuário não identificado'}
-                              {attempt.createdAt ? ` · Registrado em ${dateTimeBR(attempt.createdAt)}` : ''}
-                            </span>
-                          </div>
-                          {attempt.observacao && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{attempt.observacao}</p>}
-                          {attempt.proximoContatoEm && <p className="mt-1 text-xs text-indigo-700">Retorno previsto: {dateBR(attempt.proximoContatoEm)}</p>}
-                        </article>
-                      ))}
+                  <div className="mt-6 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-slate-800">Linha do tempo do paciente</h3>
+                        <p className="text-xs text-slate-500">Eventos da fila, contatos, triagens, retificações e modalidades.</p>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Histórico somente para consulta</span>
                     </div>
-                  )}
-
-                  <h3 className="mt-6 font-semibold text-slate-800">Histórico de alterações</h3>
-                  {!selected.historico?.length ? (
-                    <p className="mt-2 rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">Nenhuma alteração registrada.</p>
-                  ) : (
-                    <div className="mt-2 space-y-2">
-                      {selected.historico.map((item) => (
-                        <article key={item.id} className="rounded-lg border border-slate-200 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-semibold">{historyFieldLabel(item.campo, item.situacao)}</p>
-                            <span className="text-xs text-slate-500">{dateTimeBR(item.createdAt)} · {item.autorNome || 'Usuário não identificado'}</span>
-                          </div>
-                          {(item.valorAnterior || item.valorNovo) && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{formatHistoryValue(item.campo, item.valorAnterior)} → {formatHistoryValue(item.campo, item.valorNovo)}</p>}
-                          {item.motivo && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{item.motivo}</p>}
-                        </article>
-                      ))}
+                    <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+                      <label className="text-xs font-medium text-slate-600">Tipo de evento
+                        <select value={timelineType} onChange={(event) => setTimelineType(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm">
+                          <option value="">Todos os eventos</option>
+                          <option value="ENTRADA">Entrada na fila</option>
+                          <option value="SITUACAO">Alteração de situação</option>
+                          <option value="ACOMPANHAMENTO">Acompanhamento</option>
+                          <option value="CONTATO">Tentativa de contato</option>
+                          <option value="TRIAGEM">Triagem</option>
+                          <option value="RETIFICACAO">Retificação</option>
+                          <option value="MODALIDADE">Modalidade CEPSI</option>
+                        </select>
+                      </label>
+                      <label className="text-xs font-medium text-slate-600">De
+                        <input type="date" value={timelineFrom} onChange={(event) => setTimelineFrom(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm" />
+                      </label>
+                      <label className="text-xs font-medium text-slate-600">Até
+                        <input type="date" value={timelineTo} onChange={(event) => setTimelineTo(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm" />
+                      </label>
+                      <div className="flex justify-end gap-2 sm:col-span-3">
+                        <button type="button" onClick={() => { setTimelineType(''); setTimelineFrom(''); setTimelineTo(''); }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600">Limpar filtros</button>
+                        <button type="button" disabled={timelineLoading || Boolean(timelineFrom && timelineTo && timelineFrom > timelineTo)} onClick={() => void loadTimeline(selected.id, 1, false)} className="rounded-lg bg-[#075078] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Aplicar filtros</button>
+                      </div>
                     </div>
-                  )}
+                    {timelineLoading && timeline.length === 0 ? (
+                      <div className="py-8 text-center text-sm text-slate-500"><RefreshCw size={16} className="mr-2 inline animate-spin" />Carregando eventos...</div>
+                    ) : timeline.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">Nenhum evento encontrado para os filtros selecionados.</p>
+                    ) : (
+                      <div className="relative space-y-3 before:absolute before:bottom-3 before:left-[13px] before:top-3 before:w-px before:bg-slate-200">
+                        {timeline.map((event) => (
+                          <article key={event.id} className="relative ml-0 flex gap-3">
+                            <span className="z-10 mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full border-2 border-sky-700 bg-white ring-4 ring-white" />
+                            <div className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white p-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div><p className="text-sm font-semibold text-slate-800">{event.titulo}</p><p className="mt-0.5 text-xs text-slate-500">{event.tipo}</p></div>
+                                <time className="text-xs text-slate-500">{dateTimeBR(event.createdAt)}</time>
+                              </div>
+                              {event.autorNome ? <p className="mt-2 text-xs text-slate-600">Registrado por: {event.autorNome}</p> : event.autorId ? <p className="mt-2 text-xs text-slate-600">Autoria identificada pelo usuário ID {event.autorId}</p> : <p className="mt-2 text-xs text-amber-700">Autor não registrado (registro legado)</p>}
+                              {(event.anterior || event.novo) && <p className="mt-2 break-words text-sm text-slate-700"><span className="text-slate-500">Anterior:</span> {event.anterior || '—'}<br /><span className="text-slate-500">Novo:</span> {event.novo || '—'}</p>}
+                              {event.descricao && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{event.descricao}</p>}
+                              {event.justificativa && event.justificativa !== event.descricao && <p className="mt-2 whitespace-pre-wrap text-xs text-slate-500">Justificativa: {event.justificativa}</p>}
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                    {timelinePage < timelinePages && <div className="flex justify-center"><button type="button" disabled={timelineLoading} onClick={() => void loadTimeline(selected.id, timelinePage + 1, true)} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">{timelineLoading ? 'Carregando...' : 'Carregar mais eventos'}</button></div>}
+                  </div>
                   <div className="mt-5 flex justify-end border-t border-slate-100 pt-3">
                     <button type="button" onClick={closeModal} className={`${button} border border-slate-200 text-slate-700 hover:bg-slate-50`}>Fechar histórico</button>
                   </div>
