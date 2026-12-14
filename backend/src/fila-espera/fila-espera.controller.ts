@@ -54,6 +54,12 @@ export class FilaEsperaController {
     return this.service.atualizarEquipeEncaminhamento(encaminhamentoId, dto, req.user);
   }
 
+  @Get(':id/historico-completo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  historicoCompleto(@Param('id') id: string, @Query() query: any) {
+    return this.service.historicoCompleto(id, query);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
