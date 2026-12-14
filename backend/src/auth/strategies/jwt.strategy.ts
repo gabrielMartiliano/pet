@@ -1,7 +1,4 @@
-import {
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { Request } from 'express';
@@ -44,7 +41,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub?: number }) {
+  async validate(payload: { sub?: number; tokenVersion?: number }) {
     if (!payload?.sub || !Number.isInteger(payload.sub)) {
       throw new UnauthorizedException('Sessão inválida.');
     }
@@ -58,6 +55,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         accessRole: true,
         funcoes: true,
         ativo: true,
+        tokenVersion: true,
+        perfil: {
+          select: {
+            id: true,
+            nome: true,
+            ativo: true,
+            permissoes: {
+              select: {
+                modulo: true,
+                acao: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -65,7 +76,29 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Usuário não autorizado.');
     }
 
-    // Perfil e funções vêm do banco, nunca do payload enviado pelo navegador.
-    return user;
+    if (
+      typeof payload.tokenVersion !== 'number' ||
+      payload.tokenVersion !== user.tokenVersion
+    ) {
+      throw new UnauthorizedException('Sessão expirada. Faça login novamente.');
+    }
+
+    // Perfil, funções e permissões vêm sempre do banco, nunca do payload do navegador.
+    return {
+      id: user.id,
+      nome: user.nome,
+      email: user.email,
+      accessRole: user.accessRole,
+      funcoes: user.funcoes,
+      ativo: user.ativo,
+      perfil: user.perfil
+        ? {
+            id: user.perfil.id,
+            nome: user.perfil.nome,
+            ativo: user.perfil.ativo,
+          }
+        : null,
+      permissoes: user.perfil?.ativo ? user.perfil.permissoes : [],
+    };
   }
 }

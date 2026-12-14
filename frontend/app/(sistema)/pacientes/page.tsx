@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { PermissionGuard } from "@/components/auth/permission-guard";
 import {
   Search,
   Plus,
@@ -302,7 +304,13 @@ function Section({
   );
 }
 
-export default function PacientesPage() {
+function PacientesContent() {
+  const { hasPermission } = useAuth();
+  const canCreate = hasPermission("PACIENTES", "CRIAR");
+  const canEdit = hasPermission("PACIENTES", "EDITAR");
+  const canArchive = hasPermission("PACIENTES", "EXCLUIR");
+  const canQueueCreate = hasPermission("FILA_ESPERA", "CRIAR");
+
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -363,7 +371,13 @@ export default function PacientesPage() {
   }, [request, showArchived]);
 
   useEffect(() => {
-    void loadPatients();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadPatients();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadPatients]);
 
   const filtered = useMemo(() => {
@@ -992,7 +1006,7 @@ export default function PacientesPage() {
               {showArchived ? <Users size={17} /> : <Archive size={17} />}
               {showArchived ? "Ver pacientes ativos" : "Ver arquivados"}
             </button>
-            {!showArchived && (
+            {!showArchived && canCreate && (
               <button
                 onClick={openCreate}
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white transition hover:bg-[#063d5d]"
@@ -1159,7 +1173,7 @@ export default function PacientesPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
-                          {!showArchived && (!patient.status || !ACTIVE_FLOW_STATUSES.includes(patient.status as typeof ACTIVE_FLOW_STATUSES[number])) && (
+                          {!showArchived && canQueueCreate && (!patient.status || !ACTIVE_FLOW_STATUSES.includes(patient.status as typeof ACTIVE_FLOW_STATUSES[number])) && (
                             <button
                               onClick={() => void handleSendToTriage(patient)}
                               title={patient.status === "CADASTRADO" ? "Enviar para a fila de triagem" : "Criar nova entrada na fila"}
@@ -1178,31 +1192,37 @@ export default function PacientesPage() {
                           </button>
                           {!showArchived ? (
                             <>
-                              <button
-                                onClick={() => openEdit(patient)}
-                                title="Editar"
-                                className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                              >
-                                <Pencil size={16} />
-                              </button>
-                              <button
-                                onClick={() => void handleArchive(patient)}
-                                title="Arquivar cadastro"
-                                aria-label={`Arquivar ${patient.nomeCompleto || "paciente"}`}
-                                className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                              >
-                                <Archive size={16} />
-                              </button>
+                              {canEdit && (
+                                <button
+                                  onClick={() => openEdit(patient)}
+                                  title="Editar"
+                                  className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                                >
+                                  <Pencil size={16} />
+                                </button>
+                              )}
+                              {canArchive && (
+                                <button
+                                  onClick={() => void handleArchive(patient)}
+                                  title="Arquivar cadastro"
+                                  aria-label={`Arquivar ${patient.nomeCompleto || "paciente"}`}
+                                  className="rounded-md p-2 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                                >
+                                  <Archive size={16} />
+                                </button>
+                              )}
                             </>
                           ) : (
-                            <button
-                              onClick={() => void handleRestore(patient)}
-                              title="Restaurar cadastro"
-                              aria-label={`Restaurar ${patient.nomeCompleto || "paciente"}`}
-                              className="rounded-md p-2 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
-                            >
-                              <ArchiveRestore size={16} />
-                            </button>
+                            canEdit && (
+                              <button
+                                onClick={() => void handleRestore(patient)}
+                                title="Restaurar cadastro"
+                                aria-label={`Restaurar ${patient.nomeCompleto || "paciente"}`}
+                                className="rounded-md p-2 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
+                              >
+                                <ArchiveRestore size={16} />
+                              </button>
+                            )
                           )}
                         </div>
                       </td>
@@ -1345,16 +1365,18 @@ export default function PacientesPage() {
               ))}
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 p-5">
-              <button
-                onClick={() => {
-                  const patient = viewing;
-                  setViewing(null);
-                  openEdit(patient);
-                }}
-                className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white hover:bg-[#063d5d]"
-              >
-                <Pencil size={15} /> Editar
-              </button>
+              {canEdit && (
+                <button
+                  onClick={() => {
+                    const patient = viewing;
+                    setViewing(null);
+                    openEdit(patient);
+                  }}
+                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#075078] px-4 text-sm font-semibold text-white hover:bg-[#063d5d]"
+                >
+                  <Pencil size={15} /> Editar
+                </button>
+              )}
               <button
                 onClick={() => setViewing(null)}
                 className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-600 hover:bg-slate-50"
@@ -1366,5 +1388,13 @@ export default function PacientesPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function PacientesPage() {
+  return (
+    <PermissionGuard modulo="PACIENTES" acao="VISUALIZAR">
+      <PacientesContent />
+    </PermissionGuard>
   );
 }

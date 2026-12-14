@@ -1,4 +1,4 @@
-function Section({
+export function Section({
   title,
   icon,
   children,

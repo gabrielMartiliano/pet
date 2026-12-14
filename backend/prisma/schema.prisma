@@ -20,28 +20,95 @@ enum UserFunction {
   RECEPCAO
 }
 
+enum ModuloSistema {
+  USUARIOS
+  PERFIS
+  PACIENTES
+  FILA_ESPERA
+  TRIAGENS
+  ATENDIMENTO
+  RESERVAS
+  CONTATO
+  AUDITORIA
+}
+
+enum AcaoPermissao {
+  VISUALIZAR
+  CRIAR
+  EDITAR
+  EXCLUIR
+}
+
+model Perfil {
+  id         String            @id @default(uuid()) @db.Uuid
+  nome       String            @unique
+  descricao  String?
+  ativo      Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  permissoes PerfilPermissao[]
+  usuarios   User[]
+
+  @@index([ativo])
+  @@map("perfis_acesso")
+}
+
+model PerfilPermissao {
+  id       String        @id @default(uuid()) @db.Uuid
+  perfilId String        @db.Uuid
+  modulo   ModuloSistema
+  acao     AcaoPermissao
+
+  perfil   Perfil        @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  @@unique([perfilId, modulo, acao])
+  @@index([modulo, acao])
+  @@map("perfil_permissoes")
+}
+
+model AuditoriaAdmin {
+  id        String   @id @default(uuid()) @db.Uuid
+  autorId   Int
+  autorNome String
+  alvoTipo  String
+  alvoId    String
+  acao      String
+  detalhes  Json?
+  createdAt DateTime @default(now())
+
+  @@index([autorId, createdAt])
+  @@index([alvoTipo, alvoId, createdAt])
+  @@index([createdAt])
+  @@map("auditoria_administrativa")
+}
+
 model User {
-  id            Int      @id @default(autoincrement())
+  id            Int            @id @default(autoincrement())
   nome          String
-  email         String   @unique
+  email         String         @unique
   password      String
-  accessRole    AccessRole    @default(USUARIO)
+  accessRole    AccessRole     @default(USUARIO)
   funcoes       UserFunction[] @default([])
+  perfilId      String?        @db.Uuid
+  tokenVersion  Int            @default(0)
 
-  ativo         Boolean  @default(true)
+  ativo         Boolean        @default(true)
 
-  loginAttempts Int      @default(0)
+  loginAttempts Int            @default(0)
   lockedUntil   DateTime?
 
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 
-  triagensResponsavel Triagem[] @relation("ResponsavelTriagem")
+  perfil                    Perfil?               @relation(fields: [perfilId], references: [id], onDelete: SetNull)
+  triagensResponsavel       Triagem[]             @relation("ResponsavelTriagem")
   encaminhamentosEstagiario EncaminhamentoCEPSI[] @relation("EstagiarioCEPSI")
   encaminhamentosSupervisor EncaminhamentoCEPSI[] @relation("SupervisorCEPSI")
 
   @@index([accessRole])
   @@index([ativo])
+  @@index([perfilId])
 
   @@map("usuarios")
 }

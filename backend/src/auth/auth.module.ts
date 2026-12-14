@@ -8,21 +8,23 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 
-const jwtSecret = process.env.JWT_SECRET;
-
-if (!jwtSecret || jwtSecret.length < 32) {
-  throw new Error(
-    'JWT_SECRET precisa estar definida e possuir pelo menos 32 caracteres.',
-  );
-}
-
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
-    JwtModule.register({
+    JwtModule.registerAsync({
       global: true,
-      secret: jwtSecret,
-      signOptions: { expiresIn: '1d' },
+      useFactory: () => {
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret || jwtSecret.length < 32) {
+          throw new Error(
+            'JWT_SECRET precisa estar definida e possuir pelo menos 32 caracteres.',
+          );
+        }
+        return {
+          secret: jwtSecret,
+          signOptions: { expiresIn: '1d' },
+        };
+      },
     }),
     PrismaModule,
   ],

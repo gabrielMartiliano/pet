@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PermissionGuard } from '@/components/auth/permission-guard';
 import {
   Search,
   RefreshCw,
@@ -199,13 +200,28 @@ function lastTriage(entry: QueueEntry) {
 function modalityLabel(value: Modality) {
   return MODALITIES.find((item) => item.value === value)?.label ?? value;
 }
-function unwrap<T>(body: any): T[] {
+function unwrap<T>(body: unknown): T[] {
   if (Array.isArray(body)) return body as T[];
-  if (Array.isArray(body?.data)) return body.data as T[];
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    'data' in body &&
+    Array.isArray((body as { data?: unknown }).data)
+  ) {
+    return (body as { data: T[] }).data;
+  }
   return [];
 }
+function extractEntryDetails(body: unknown): QueueEntryDetails | null {
+  if (!body || typeof body !== 'object') return null;
+  if ('data' in body) {
+    const inner = (body as { data?: unknown }).data;
+    return inner && typeof inner === 'object' ? (inner as QueueEntryDetails) : null;
+  }
+  return body as QueueEntryDetails;
+}
 
-export default function GestaoTriagensPage() {
+function GestaoTriagensContent() {
   const [entries, setEntries] = useState<QueueEntry[]>([]);
   const [coordinators, setCoordinators] = useState<TeamMember[]>([]);
   const [supervisors, setSupervisors] = useState<TeamMember[]>([]);
@@ -249,7 +265,7 @@ export default function GestaoTriagensPage() {
   const [modalitiesSaving, setModalitiesSaving] = useState(false);
   const [modalitiesError, setModalitiesError] = useState('');
 
-  const request = useCallback(async (path: string, init?: RequestInit) => {
+  const request = useCallback(async <T = unknown>(path: string, init?: RequestInit): Promise<T> => {
     if (!API_URL) throw new Error('NEXT_PUBLIC_BACKEND_URL não foi configurada.');
     const response = await fetch(`${API_URL}${path}`, {
       ...init,
@@ -257,7 +273,7 @@ export default function GestaoTriagensPage() {
       credentials: 'include',
     });
     const raw = await response.text();
-    let body: any = null;
+    let body: unknown = null;
     if (raw) {
       try {
         body = JSON.parse(raw);
@@ -266,12 +282,16 @@ export default function GestaoTriagensPage() {
       }
     }
     if (!response.ok) {
-      const message = Array.isArray(body?.message)
-        ? body.message.join(', ')
-        : body?.message;
+      const errorBody =
+        typeof body === 'object' && body !== null && 'message' in body
+          ? (body as { message?: string | string[] })
+          : null;
+      const message = Array.isArray(errorBody?.message)
+        ? errorBody.message.join(', ')
+        : errorBody?.message;
       throw new Error(message || `Erro ${response.status}`);
     }
-    return body;
+    return body as T;
   }, []);
 
   const load = useCallback(async () => {
@@ -280,10 +300,10 @@ export default function GestaoTriagensPage() {
     try {
       const [queueResponse, coordinatorResponse, supervisorResponse, internResponse, sessionResponse] = await Promise.all([
         request('/fila-espera?limit=100'),
-        request('/fila-espera/equipe?funcao=COORDENADOR'),
-        request('/fila-espera/equipe?funcao=SUPERVISOR'),
-        request('/fila-espera/equipe?funcao=ESTAGIARIO'),
-        request('/auth/me'),
+        request('/fila-espera/equipe?funcao=COORDENADOR').catch(() => []),
+        request('/fila-espera/equipe?funcao=SUPERVISOR').catch(() => []),
+        request('/fila-espera/equipe?funcao=ESTAGIARIO').catch(() => []),
+        request<{ user?: { funcoes?: TeamFunction[] } }>('/auth/me'),
       ]);
       setEntries(unwrap<QueueEntry>(queueResponse));
       setCoordinators(unwrap<TeamMember>(coordinatorResponse));
@@ -297,7 +317,15 @@ export default function GestaoTriagensPage() {
     }
   }, [request]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
 
   const pendingCount = entries.filter((e) => e.situacao === 'AGUARDANDO_TRIAGEM').length;
   const internalEntries = entries.filter((e) =>
@@ -323,7 +351,7 @@ export default function GestaoTriagensPage() {
     try {
       // A listagem traz apenas um resumo; esta rota retorna o histórico completo.
       const response = await request(`/fila-espera/${encodeURIComponent(entry.id)}`);
-      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+      setStageDetails(extractEntryDetails(response));
     } catch (e) {
       setStageError(e instanceof Error ? e.message : 'Não foi possível carregar o andamento deste paciente.');
     } finally {
@@ -366,7 +394,7 @@ export default function GestaoTriagensPage() {
         body: JSON.stringify({ encaminhamentos: payload }),
       });
       const response = await request(`/fila-espera/${encodeURIComponent(editingModalitiesEntry.id)}`);
-      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+      setStageDetails(extractEntryDetails(response));
       setEditingModalitiesEntry(null);
       setSuccess('Modalidades atualizadas. A decisão original da triagem foi preservada.');
       await load();
@@ -412,7 +440,7 @@ export default function GestaoTriagensPage() {
         }),
       });
       const response = await request(`/fila-espera/${encodeURIComponent(stageDetails.id)}`);
-      setStageDetails((response?.data ?? response) as QueueEntryDetails);
+      setStageDetails(extractEntryDetails(response));
       setRetificationTarget(null);
       setSuccess('Retificação registrada. O conteúdo anterior foi preservado no histórico.');
     } catch (e) {
@@ -1020,5 +1048,13 @@ export default function GestaoTriagensPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function GestaoTriagensPage() {
+  return (
+    <PermissionGuard modulo="TRIAGENS" acao="VISUALIZAR">
+      <GestaoTriagensContent />
+    </PermissionGuard>
   );
 }
