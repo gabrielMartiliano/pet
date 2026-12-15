@@ -10,6 +10,7 @@ const protectedPaths = [
   '/home',
   '/pacientes',
   '/filaEspera',
+  '/Agendamentos',
 ];
 
 export function proxy(request: NextRequest) {
@@ -49,6 +50,7 @@ export const config = {
     '/',
     '/pacientes/:path*',
     '/filaEspera/:path*',
+    '/Agendamentos/:path*',
     '/login',
   ],
 };

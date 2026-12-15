@@ -39,6 +39,9 @@ model User {
   triagensResponsavel Triagem[] @relation("ResponsavelTriagem")
   encaminhamentosEstagiario EncaminhamentoCEPSI[] @relation("EstagiarioCEPSI")
   encaminhamentosSupervisor EncaminhamentoCEPSI[] @relation("SupervisorCEPSI")
+  agendamentosCriados Agendamento[] @relation("CriadorAgendamento")
+  horariosTrabalho HorarioTrabalhoProfissional[]
+  bloqueiosAgenda BloqueioAgenda[]
 
   @@index([accessRole])
   @@index([ativo])
@@ -88,6 +91,7 @@ model Patient {
   updatedAt DateTime @updatedAt
 
   filaEsperas FilaEspera[]
+  agendamentos Agendamento[]
 
   @@index([nomeCompleto])
   @@index([status])
@@ -235,6 +239,7 @@ model EncaminhamentoCEPSI {
   triagem                  Triagem @relation(fields: [triagemId], references: [id], onDelete: Cascade)
   estagiario               User?   @relation("EstagiarioCEPSI", fields: [estagiarioId], references: [id], onDelete: SetNull)
   supervisor               User?   @relation("SupervisorCEPSI", fields: [supervisorId], references: [id], onDelete: SetNull)
+  agendamentos              Agendamento[]
 
   @@unique([triagemId, modalidade])
   @@index([modalidade, situacao])
@@ -262,4 +267,94 @@ model RetificacaoTriagem {
   @@index([triagemId, createdAt])
   @@index([autorId, createdAt])
   @@map("retificacoes_triagem")
+}
+
+
+enum StatusAgendamento {
+  AGENDADO
+  CONFIRMADO
+  REALIZADO
+  FALTA
+  CANCELADO
+}
+
+model Agendamento {
+  id                        String           @id @default(uuid()) @db.Uuid
+  pacienteId                String           @db.Uuid
+  encaminhamentoId          String           @db.Uuid
+  dataInicio                DateTime
+  dataFim                   DateTime
+  status                    StatusAgendamento @default(AGENDADO)
+  observacao                String?
+  motivoCancelamento        String?
+  estagiariosIds            Int[]            @default([])
+  estagiariosNomesSnapshot  String[]          @default([])
+  supervisoresIds           Int[]            @default([])
+  supervisoresNomesSnapshot String[]          @default([])
+  criadoPorId               Int
+  criadoPorNome             String
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+
+  paciente                  Patient             @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
+  encaminhamento            EncaminhamentoCEPSI @relation(fields: [encaminhamentoId], references: [id], onDelete: Restrict)
+  criadoPor                 User                @relation("CriadorAgendamento", fields: [criadoPorId], references: [id], onDelete: Restrict)
+  historico                 HistoricoAgendamento[]
+
+  @@index([dataInicio, dataFim])
+  @@index([status, dataInicio])
+  @@index([pacienteId, dataInicio])
+  @@index([encaminhamentoId, dataInicio])
+  @@map("agendamentos")
+}
+
+model HistoricoAgendamento {
+  id             String      @id @default(uuid()) @db.Uuid
+  agendamentoId  String      @db.Uuid
+  autorId        Int
+  autorNome      String
+  acao           String
+  valorAnterior  String?
+  valorNovo      String?
+  justificativa  String?
+  createdAt      DateTime    @default(now())
+
+  agendamento    Agendamento @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+
+  @@index([agendamentoId, createdAt])
+  @@index([autorId, createdAt])
+  @@map("historico_agendamentos")
+}
+
+
+// Grade semanal de disponibilidade do profissional. diaSemana: 0=domingo ... 6=sábado.
+model HorarioTrabalhoProfissional {
+  id             String   @id @default(uuid()) @db.Uuid
+  profissionalId Int
+  diaSemana      Int
+  horaInicio     String   // HH:mm
+  horaFim        String   // HH:mm
+  ativo          Boolean  @default(true)
+  observacao     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  profissional   User     @relation(fields: [profissionalId], references: [id], onDelete: Cascade)
+  @@unique([profissionalId, diaSemana, horaInicio, horaFim])
+  @@index([profissionalId, diaSemana, ativo])
+  @@map("horarios_trabalho_profissional")
+}
+
+// Bloqueios pontuais: férias, ausência, reunião, licença ou indisponibilidade.
+model BloqueioAgenda {
+  id             String   @id @default(uuid()) @db.Uuid
+  profissionalId Int
+  dataInicio     DateTime
+  dataFim        DateTime
+  motivo         String
+  criadoPorId    Int
+  criadoPorNome  String
+  createdAt      DateTime @default(now())
+  profissional   User     @relation(fields: [profissionalId], references: [id], onDelete: Cascade)
+  @@index([profissionalId, dataInicio, dataFim])
+  @@map("bloqueios_agenda")
 }
