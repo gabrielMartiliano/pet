@@ -326,9 +326,12 @@ export default function GestaoTriagensPage() {
   const [motivoEncaminhamento, setMotivoEncaminhamento] = useState('');
   const [observacao, setObservacao] = useState('');
   const [editingReferral, setEditingReferral] = useState<{ entry: QueueEntry; referral: InternalReferral } | null>(null);
-  const [assignedInternIds, setAssignedInternIds] = useState<string[]>([]);
-  const [assignedSupervisorIds, setAssignedSupervisorIds] = useState<string[]>([]);
+  const [assignedInternId, setAssignedInternId] = useState('');
+  const [assignedSupervisorId, setAssignedSupervisorId] = useState('');
   const [assignmentSaving, setAssignmentSaving] = useState(false);
+  const [teamCompatibility, setTeamCompatibility] = useState<any>(null);
+  const [teamCompatibilityLoading, setTeamCompatibilityLoading] = useState(false);
+  const [teamCompatibilityError, setTeamCompatibilityError] = useState('');
   const [stageDetails, setStageDetails] = useState<QueueEntryDetails | null>(null);
   const [stageLoading, setStageLoading] = useState(false);
   const [stageError, setStageError] = useState('');
@@ -368,6 +371,22 @@ export default function GestaoTriagensPage() {
     return body;
   }, []);
 
+  useEffect(() => {
+    if (!editingReferral || !assignedInternId || !assignedSupervisorId) {
+      setTeamCompatibility(null);
+      setTeamCompatibilityError('');
+      return;
+    }
+    let active = true;
+    setTeamCompatibilityLoading(true);
+    setTeamCompatibilityError('');
+    request(`/agendamentos/compatibilidade-equipe?estagiariosIds=${encodeURIComponent(assignedInternId)}&supervisoresIds=${encodeURIComponent(assignedSupervisorId)}`)
+      .then((data) => { if (active) setTeamCompatibility(data); })
+      .catch((error) => { if (active) { setTeamCompatibility(null); setTeamCompatibilityError(error instanceof Error ? error.message : 'Não foi possível consultar os horários da equipe.'); } })
+      .finally(() => { if (active) setTeamCompatibilityLoading(false); });
+    return () => { active = false; };
+  }, [editingReferral, assignedInternId, assignedSupervisorId, request]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -406,18 +425,8 @@ export default function GestaoTriagensPage() {
 
   function openAssignment(entry: QueueEntry, referral: InternalReferral) {
     setEditingReferral({ entry, referral });
-    const internIds = referral.estagiariosIds?.length
-      ? referral.estagiariosIds.map(String)
-      : (referral.estagiario?.id ?? referral.estagiarioId) != null
-        ? [String(referral.estagiario?.id ?? referral.estagiarioId)]
-        : [];
-    const supervisorIds = referral.supervisoresIds?.length
-      ? referral.supervisoresIds.map(String)
-      : (referral.supervisor?.id ?? referral.supervisorId) != null
-        ? [String(referral.supervisor?.id ?? referral.supervisorId)]
-        : [];
-    setAssignedInternIds(internIds);
-    setAssignedSupervisorIds(supervisorIds);
+    setAssignedInternId(String(referral.estagiario?.id ?? referral.estagiarioId ?? ''));
+    setAssignedSupervisorId(String(referral.supervisor?.id ?? referral.supervisorId ?? ''));
   }
 
   async function openStage(entry: QueueEntry) {
@@ -533,17 +542,29 @@ export default function GestaoTriagensPage() {
   async function saveAssignment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingReferral) return;
-    if (Boolean(assignedInternIds.length) !== Boolean(assignedSupervisorIds.length)) {
-      setError('Selecione ao menos um estagiário e um supervisor, ou limpe os dois grupos.');
+    if (Boolean(assignedInternId) !== Boolean(assignedSupervisorId)) {
+      setError('Selecione estagiário e supervisor juntos, ou limpe os dois campos.');
       return;
+    }
+    if (assignedInternId && assignedSupervisorId) {
+      try {
+        const compatibility = await request(`/agendamentos/compatibilidade-equipe?estagiariosIds=${encodeURIComponent(assignedInternId)}&supervisoresIds=${encodeURIComponent(assignedSupervisorId)}`);
+        if (!compatibility?.possuiHorarioComum) {
+          setError('A equipe selecionada não possui nenhum horário de trabalho em comum. Ajuste as jornadas ou escolha outros profissionais.');
+          return;
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Não foi possível validar a disponibilidade simultânea da equipe.');
+        return;
+      }
     }
     try {
       setAssignmentSaving(true);
       await request(`/fila-espera/encaminhamentos/${encodeURIComponent(editingReferral.referral.id)}/equipe`, {
         method: 'PATCH',
         body: JSON.stringify({
-          estagiariosIds: assignedInternIds.map(Number),
-          supervisoresIds: assignedSupervisorIds.map(Number),
+          estagiarioId: assignedInternId ? Number(assignedInternId) : null,
+          supervisorId: assignedSupervisorId ? Number(assignedSupervisorId) : null,
         }),
       });
       setEditingReferral(null);
@@ -709,6 +730,24 @@ export default function GestaoTriagensPage() {
       }
     }
 
+    // Antes de gravar a triagem, exige ao menos uma faixa semanal comum entre
+    // todos os estagiários e supervisores designados para cada modalidade.
+    for (const modality of modalidades) {
+      const allocation = alocacoes[modality];
+      if (allocation.estagiariosIds.length && allocation.supervisoresIds.length) {
+        try {
+          const compatibility = await request(`/agendamentos/compatibilidade-equipe?estagiariosIds=${encodeURIComponent(allocation.estagiariosIds.join(','))}&supervisoresIds=${encodeURIComponent(allocation.supervisoresIds.join(','))}`);
+          if (!compatibility?.possuiHorarioComum) {
+            setModalError(`A equipe de ${modalityLabel(modality)} não possui horário de trabalho simultâneo. Ajuste as jornadas ou altere os integrantes.`);
+            return;
+          }
+        } catch (e) {
+          setModalError(e instanceof Error ? e.message : `Não foi possível validar a equipe de ${modalityLabel(modality)}.`);
+          return;
+        }
+      }
+    }
+
     const payload = {
       dataTriagem: toApiDate(dataTriagem),
       responsavelId: Number(responsavelId),
@@ -842,16 +881,16 @@ export default function GestaoTriagensPage() {
                               <div key={referral.id} className="rounded-lg bg-slate-50 p-2">
                                 <p className="font-medium text-slate-700">{modalityLabel(referral.modalidade)}</p>
                                 <p className="mt-0.5 text-xs text-slate-500">
-                                  {referral.estagiariosNomesSnapshot?.length ? referral.estagiariosNomesSnapshot.join(', ') : referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'Estagiário a definir'}
+                                  {referral.estagiario?.nome || referral.estagiarioNomeSnapshot || 'Estagiário a definir'}
                                   {' · '}
-                                  {referral.supervisoresNomesSnapshot?.length ? referral.supervisoresNomesSnapshot.join(', ') : referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'Supervisor a definir'}
+                                  {referral.supervisor?.nome || referral.supervisorNomeSnapshot || 'Supervisor a definir'}
                                 </p>
                                 <span className="mt-1 inline-block text-[11px] text-slate-500">
                                   {referral.situacao === 'AGUARDANDO_VAGA' ? 'Aguardando equipe/vaga' : referral.situacao === 'AGUARDANDO_ATENDIMENTO' ? 'Equipe designada' : referral.situacao}
                                 </span>
                                 {canEditTeam && canManageTeam ? (
                                   <button type="button" onClick={() => openAssignment(entry, referral)} className="mt-1 block text-xs font-semibold text-sky-700 hover:text-sky-900">
-                                    {(referral.estagiariosIds?.length || referral.estagiario?.id || referral.estagiarioId) && (referral.supervisoresIds?.length || referral.supervisor?.id || referral.supervisorId) ? 'Alterar equipe' : 'Designar equipe'}
+                                    {referral.estagiario?.id && referral.supervisor?.id ? 'Alterar equipe' : 'Designar equipe'}
                                   </button>
                                 ) : canEditTeam ? (
                                   <p className="mt-1 text-[11px] text-slate-400">Somente a coordenação pode alterar a equipe</p>
@@ -1033,28 +1072,16 @@ export default function GestaoTriagensPage() {
               </div>
               <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={19} /></button>
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <SearchableMultiSelect
-                label="Estagiários"
-                placeholder="Pesquisar estagiário pelo nome..."
-                people={interns}
-                selectedIds={assignedInternIds}
-                onToggle={(id) => setAssignedInternIds((current) => current.includes(String(id)) ? current.filter((value) => value !== String(id)) : [...current, String(id)])}
-                emptyMessage="Nenhum estagiário ativo disponível."
-              />
-              <SearchableMultiSelect
-                label="Supervisores"
-                placeholder="Pesquisar supervisor pelo nome..."
-                people={supervisors}
-                selectedIds={assignedSupervisorIds}
-                onToggle={(id) => setAssignedSupervisorIds((current) => current.includes(String(id)) ? current.filter((value) => value !== String(id)) : [...current, String(id)])}
-                emptyMessage="Nenhum supervisor ativo disponível."
-              />
-            </div>
-            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Para deixar a modalidade aguardando equipe, mantenha os dois grupos vazios. A designação exige ao menos um estagiário e um supervisor.</p>
+            <label className="block text-sm font-semibold text-slate-700">Estagiário<select className={input} value={assignedInternId} onChange={(e) => setAssignedInternId(e.target.value)}><option value="">A definir / aguardando vaga</option>{interns.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+            <label className="block text-sm font-semibold text-slate-700">Supervisor<select className={input} value={assignedSupervisorId} onChange={(e) => setAssignedSupervisorId(e.target.value)}><option value="">A definir / aguardando vaga</option>{supervisors.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+            {assignedInternId && assignedSupervisorId && <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+              <p className="font-semibold text-slate-800">Disponibilidade simultânea da equipe</p>
+              {teamCompatibilityLoading ? <p className="mt-1 text-xs text-slate-500">Consultando jornadas...</p> : teamCompatibilityError ? <p className="mt-1 text-xs text-rose-700">{teamCompatibilityError}</p> : teamCompatibility?.possuiHorarioComum ? <div className="mt-2 space-y-1">{teamCompatibility.horariosComuns.map((day: any) => <p key={day.diaSemana} className="text-xs text-emerald-800"><strong>{day.dia}:</strong> {day.horarios.map((slot: any) => `${slot.inicio}–${slot.fim}`).join(', ')}</p>)}</div> : <p className="mt-1 text-xs text-rose-700">Não há horário de trabalho em comum. Ajuste as jornadas ou selecione outros profissionais.</p>}
+            </div>}
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Para deixar a modalidade aguardando equipe, mantenha os dois campos vazios. O estagiário e o supervisor precisam ter ao menos uma faixa semanal de trabalho em comum.</p>
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
               <button type="button" onClick={closeAssignment} disabled={assignmentSaving} className={`${button} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Cancelar</button>
-              <button type="submit" disabled={assignmentSaving || Boolean(assignedInternIds.length) !== Boolean(assignedSupervisorIds.length)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{assignmentSaving ? 'Salvando...' : 'Salvar equipe'}</button>
+              <button type="submit" disabled={assignmentSaving || teamCompatibilityLoading || Boolean(assignedInternId) !== Boolean(assignedSupervisorId) || Boolean(assignedInternId && assignedSupervisorId && !teamCompatibility?.possuiHorarioComum)} className={`${button} bg-[#075078] text-white hover:bg-[#063d5d]`}>{assignmentSaving ? 'Salvando...' : 'Salvar equipe'}</button>
             </div>
           </form>
         </div>

@@ -27,7 +27,7 @@ const menuItems = [
     href: "/gestaoTriagens",
     icon: ClipboardCheck,
   },
-  { label: "Reserva de Sala", href: "/reservas", icon: CalendarDays },
+  { label: "Agendamentos", href: "/Agendamentos", icon: CalendarDays },
   { label: "Atendimento", href: "/atendimento", icon: Stethoscope },
   { label: "Contato", href: "/contato", icon: Contact },
 ];

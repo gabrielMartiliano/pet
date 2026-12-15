@@ -5,6 +5,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import{ PacientesModule } from './pacientes/pacientes.module';
 import{FilaEsperaModule} from './fila-espera/fila-espera.module';
+import { AgendamentosModule } from './agendamentos/agendamentos.module';
 
 
 @Module({
@@ -15,7 +16,7 @@ import{FilaEsperaModule} from './fila-espera/fila-espera.module';
     }]),
     
     
-    AuthModule, PrismaModule, PacientesModule, FilaEsperaModule],
+    AuthModule, PrismaModule, PacientesModule, FilaEsperaModule, AgendamentosModule],
   controllers: [],
   providers: [
        {
